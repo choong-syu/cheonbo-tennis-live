@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { canRun, canSeeGrade, gradeValue, groupLabel, useCurrent, useStore } from '../lib/store';
 import { Empty, PageTitle, Player, Section, Segmented } from '../components/ui';
+import { DropZone, Draggable, type DragItem } from '../lib/dnd';
 import { makeFixedPairs } from '../lib/schedule';
 import type { Tournament } from '../lib/types';
 
@@ -138,6 +139,21 @@ function ChungBaek({ t }: { t: Tournament }) {
     });
   };
 
+  type Spot = 'pool' | 'blue' | 'white';
+  const canDropCB = (it: DragItem, target: Spot) => {
+    if (it.type !== 'cb' || it.from === target) return false;
+    if (turn) return it.from === 'pool' && target === turn && canPick(turn);
+    return admin;
+  };
+  const dropCB = (it: DragItem, target: Spot) => {
+    if (turn) return pick(it.id);
+    updateT((x) => {
+      x.teams.blue.memberIds = x.teams.blue.memberIds.filter((m) => m !== it.id);
+      x.teams.white.memberIds = x.teams.white.memberIds.filter((m) => m !== it.id);
+      if (target !== 'pool') x.teams[target].memberIds.push(it.id);
+    });
+  };
+
   const unassign = (side: 'blue' | 'white', id: string) => {
     if (!admin) return;
     updateT((x) => void (x.teams[side].memberIds = x.teams[side].memberIds.filter((m) => m !== id)));
@@ -190,12 +206,14 @@ function ChungBaek({ t }: { t: Tournament }) {
           <p className="muted">드래프트를 시작하면 청팀부터 교대로 선수를 지명합니다.</p>
         )}
 
-        <div className="pool">
-          <span className="kicker-sm">미배정 선수 {pool.length}명</span>
+        <DropZone id="cb-pool" className="pool drop-area" accept={(it) => canDropCB(it, 'pool')} onDrop={(it) => dropCB(it, 'pool')}>
+          <span className="kicker-sm">미배정 선수 {pool.length}명 {(admin || (turn && canPick(turn))) && <em className="dnd-hint">· 끌어서 팀으로 옮기기 (휴대폰은 길게 누른 뒤)</em>}</span>
           <div className="chips">
             {pool.map((id) => (
               <span key={id} className="pool-item">
-                <Player id={id} onClick={turn && canPick(turn) ? () => pick(id) : undefined} />
+                <Draggable item={{ type: 'cb', id, from: 'pool' }} enabled={admin || (!!turn && canPick(turn))}>
+                  <Player id={id} onClick={turn && canPick(turn) ? () => pick(id) : undefined} />
+                </Draggable>
                 {!turn && admin && (
                   <span className="mini-actions">
                     <button onClick={() => manualAdd('blue', id)}>청</button>
@@ -206,12 +224,12 @@ function ChungBaek({ t }: { t: Tournament }) {
             ))}
             {!pool.length && <span className="muted small">모든 선수가 배정되었습니다.</span>}
           </div>
-        </div>
+        </DropZone>
       </Section>
 
       <div className="vs-board">
         {(['blue', 'white'] as const).map((side) => (
-          <div key={side} className={'team-col ' + side + (turn === side ? ' turn' : '')}>
+          <DropZone key={side} id={'cb-' + side} className={'team-col drop-area ' + side + (turn === side ? ' turn' : '')} accept={(it) => canDropCB(it, side)} onDrop={(it) => dropCB(it, side)}>
             <div className="team-col-head">
               <b>{t.teams[side].name}</b>
               <span>{t.teams[side].memberIds.length + (t.teams[side].captainId ? 1 : 0)}명</span>
@@ -224,10 +242,13 @@ function ChungBaek({ t }: { t: Tournament }) {
             )}
             <div className="chips">
               {t.teams[side].memberIds.map((id) => (
-                <Player key={id} id={id} tone={side} onClick={admin ? () => unassign(side, id) : undefined} />
+                <Draggable key={id} item={{ type: 'cb', id, from: side }} enabled={admin && !turn}>
+                  <Player id={id} tone={side} onClick={admin ? () => unassign(side, id) : undefined} />
+                </Draggable>
               ))}
+              {admin && !turn && !t.teams[side].memberIds.length && <span className="muted small">여기로 선수를 끌어 놓으세요</span>}
             </div>
-          </div>
+          </DropZone>
         ))}
       </div>
     </>
@@ -265,11 +286,11 @@ function Groups({ t }: { t: Tournament }) {
       x.matches = [];
     });
 
-  const moveTo = (gid: string) => {
-    if (!sel) return;
+  const moveTo = (gid: string, who: string | null = sel) => {
+    if (!who) return;
     updateT((x) => {
-      x.groups.forEach((g) => (g.memberIds = g.memberIds.filter((m) => m !== sel)));
-      x.groups.find((g) => g.id === gid)!.memberIds.push(sel);
+      x.groups.forEach((g) => (g.memberIds = g.memberIds.filter((m) => m !== who)));
+      x.groups.find((g) => g.id === gid)!.memberIds.push(who);
       x.matches = x.matches.filter((m) => m.stage !== 'league');
     });
     setSel(null);
@@ -287,7 +308,7 @@ function Groups({ t }: { t: Tournament }) {
   return (
     <Section
       title="조별 소속 선수"
-      sub={sel ? '이동할 조의 “여기로 이동”을 누르세요.' : '선수를 눌러 선택한 뒤 다른 조로 옮길 수 있습니다.'}
+      sub={sel ? '이동할 조의 “여기로 이동”을 누르세요.' : '선수를 다른 조로 끌어 놓거나(휴대폰은 길게 누른 뒤), 눌러서 선택한 뒤 옮길 수 있습니다.'}
       right={
         admin && (
           <div className="inline wrap">
@@ -313,13 +334,15 @@ function Groups({ t }: { t: Tournament }) {
         <div className="warn-box">
           미배정 {loose.length}명:{' '}
           {loose.map((id) => (
-            <Player key={id} id={id} active={sel === id} onClick={admin ? () => setSel(sel === id ? null : id) : undefined} />
+            <Draggable key={id} item={{ type: 'grp', id, from: '' }} enabled={admin}>
+              <Player id={id} active={sel === id} onClick={admin ? () => setSel(sel === id ? null : id) : undefined} />
+            </Draggable>
           ))}
         </div>
       )}
       <div className="group-cols">
         {t.groups.map((g, i) => (
-          <div key={g.id} className="group-col">
+          <DropZone key={g.id} id={'grp-' + g.id} className="group-col drop-area" accept={(it) => admin && it.type === 'grp' && it.from !== g.id} onDrop={(it) => moveTo(g.id, it.id)}>
             <div className="group-col-head">
               <b>{groupLabel(t, i)}</b>
               <span>{g.memberIds.length}명</span>
@@ -331,7 +354,9 @@ function Groups({ t }: { t: Tournament }) {
             </div>
             <div className="chips">
               {g.memberIds.map((id) => (
-                <Player key={id} id={id} active={sel === id} onClick={admin ? () => setSel(sel === id ? null : id) : undefined} />
+                <Draggable key={id} item={{ type: 'grp', id, from: g.id }} enabled={admin}>
+                  <Player id={id} active={sel === id} onClick={admin ? () => setSel(sel === id ? null : id) : undefined} />
+                </Draggable>
               ))}
             </div>
             <div className="court-pick">
@@ -343,7 +368,7 @@ function Groups({ t }: { t: Tournament }) {
               ))}
               {!g.courts.length && <span className="small muted">자동</span>}
             </div>
-          </div>
+          </DropZone>
         ))}
       </div>
       <a className="btn primary mt" href="#/bracket">
@@ -380,10 +405,41 @@ function Pairs({ t }: { t: Tournament }) {
     setSel(null);
   };
 
+  // 끌어 놓기: from = 'single' 또는 'pair:i:k'
+  const locate = (x: Tournament, id: string): [number, number] | null => {
+    for (let i = 0; i < x.fixedPairs.length; i++) {
+      const k = x.fixedPairs[i].indexOf(id);
+      if (k >= 0) return [i, k];
+    }
+    return null;
+  };
+  const dropOnSlot = (it: DragItem, pi: number, k: number) =>
+    updateT((x) => {
+      const target = x.fixedPairs[pi][k];
+      const src = locate(x, it.id);
+      if (src) x.fixedPairs[src[0]][src[1]] = target; // 두 짝 사이 맞바꾸기
+      x.fixedPairs[pi][k] = it.id; // 짝 없는 선수였다면 기존 선수는 짝 없음으로
+      x.matches = [];
+    });
+  const dropOnSingle = (it: DragItem, target: string) =>
+    updateT((x) => {
+      const src = locate(x, it.id);
+      if (src) x.fixedPairs[src[0]][src[1]] = target;
+      else x.fixedPairs.push([it.id, target]);
+      x.matches = [];
+    });
+  const dropToPool = (it: DragItem) =>
+    updateT((x) => {
+      const src = locate(x, it.id);
+      if (src) x.fixedPairs.splice(src[0], 1);
+      x.matches = [];
+    });
+  const acceptPr = (it: DragItem, self: string) => admin && it.type === 'pr' && it.id !== self;
+
   return (
     <Section
       title="고정 파트너 편성"
-      sub="선수 두 명을 차례로 눌러 짝을 만들고, 짝을 누르면 해제됩니다."
+      sub="선수를 다른 선수 위로 끌어 놓으면 짝이 되거나 자리가 바뀝니다(휴대폰은 길게 누른 뒤). 눌러서 두 명을 차례로 골라도 됩니다."
       right={
         admin && (
           <button className="btn small primary" onClick={auto}>
@@ -394,24 +450,39 @@ function Pairs({ t }: { t: Tournament }) {
     >
       <div className="pairs">
         {t.fixedPairs.map((p, i) => (
-          <button key={i} className="pair" disabled={!admin} onClick={() => updateT((x) => void ((x.fixedPairs = x.fixedPairs.filter((_, j) => j !== i)), (x.matches = [])))}>
+          <div key={i} className="pair">
             <span className="pair-no">{i + 1}</span>
-            <Player id={p[0]} />
-            <span className="amp">&</span>
-            <Player id={p[1]} />
-          </button>
+            {[0, 1].map((k) => (
+              <span key={k} className="pair-slot-wrap">
+                {k === 1 && <span className="amp">&</span>}
+                <DropZone as="span" id={`pr-slot-${i}-${k}`} className="pair-slot" accept={(it) => acceptPr(it, p[k])} onDrop={(it) => dropOnSlot(it, i, k)}>
+                  <Draggable item={{ type: 'pr', id: p[k] }} enabled={admin}>
+                    <Player id={p[k]} />
+                  </Draggable>
+                </DropZone>
+              </span>
+            ))}
+            {admin && (
+              <button className="pair-x" title="짝 해제" onClick={() => updateT((x) => void ((x.fixedPairs = x.fixedPairs.filter((_, j) => j !== i)), (x.matches = [])))}>
+                ✕
+              </button>
+            )}
+          </div>
         ))}
       </div>
-      {single.length > 0 && (
-        <div className="pool">
-          <span className="kicker-sm">짝 없는 선수 {single.length}명</span>
-          <div className="chips">
-            {single.map((id) => (
-              <Player key={id} id={id} active={sel === id} onClick={admin ? () => tap(id) : undefined} />
-            ))}
-          </div>
+      <DropZone id="pr-pool" className="pool drop-area" accept={(it) => admin && it.type === 'pr' && paired.has(it.id)} onDrop={dropToPool}>
+        <span className="kicker-sm">짝 없는 선수 {single.length}명 {admin && <em className="dnd-hint">· 짝에서 빼려면 여기로 끌어 놓기</em>}</span>
+        <div className="chips">
+          {single.map((id) => (
+            <DropZone as="span" key={id} id={`pr-single-${id}`} className="pair-slot" accept={(it) => acceptPr(it, id)} onDrop={(it) => dropOnSingle(it, id)}>
+              <Draggable item={{ type: 'pr', id }} enabled={admin}>
+                <Player id={id} active={sel === id} onClick={admin ? () => tap(id) : undefined} />
+              </Draggable>
+            </DropZone>
+          ))}
+          {!single.length && <span className="muted small">모든 선수가 짝을 이루었습니다.</span>}
         </div>
-      )}
+      </DropZone>
     </Section>
   );
 }

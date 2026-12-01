@@ -2,6 +2,7 @@ import { canRun, DEFAULT_SETTINGS, useCurrent, useStore } from '../lib/store';
 import { TIEBREAK_LABEL } from '../lib/standings';
 import { Locked, PageTitle, Section, Stepper } from '../components/ui';
 import type { Settings, Tiebreak } from '../lib/types';
+import { DropZone, Draggable } from '../lib/dnd';
 
 export default function SettingsPage() {
   const { db, update, reset } = useStore();
@@ -32,10 +33,25 @@ export default function SettingsPage() {
       </PageTitle>
 
       {t && (
-        <Section title="순위 결정 기준" sub={`현재 대회(${t.name})에 적용 · 위에서부터 우선 적용`}>
+        <Section title="순위 결정 기준" sub={`현재 대회(${t.name})에 적용 · 위에서부터 우선 적용 · ⠿를 끌어 순서 변경`}>
           <div className="tb-list">
             {t.settings.tiebreak.map((k, i) => (
-              <div key={k} className="tb-item">
+              <DropZone
+                key={k}
+                id={'tb-' + k}
+                className="tb-item"
+                accept={(it) => it.type === 'tb' && it.id !== k}
+                onDrop={(it) =>
+                  updateT((x) => {
+                    const list = x.settings.tiebreak.filter((y) => y !== it.id);
+                    list.splice(i, 0, it.id as Tiebreak);
+                    x.settings.tiebreak = list;
+                  })
+                }
+              >
+                <Draggable item={{ type: 'tb', id: k }} label={<b className="tb-ghost">{TIEBREAK_LABEL[k]}</b>}>
+                  <span className="tb-handle" title="끌어서 순서 변경">⠿</span>
+                </Draggable>
                 <span className="tb-no">{i + 1}</span>
                 <b>{TIEBREAK_LABEL[k]}</b>
                 <span className="inline">
@@ -46,7 +62,7 @@ export default function SettingsPage() {
                     ▼
                   </button>
                 </span>
-              </div>
+              </DropZone>
             ))}
           </div>
           <div className="settings-table mt">

@@ -2409,3 +2409,26 @@ body:has(.modal-back) { overflow: hidden; }
 .modal > * { min-width: 0; }
 .modal input { width: 100%; }
 .modal .inline .btn { flex: 1; }
+
+/* ===== Drag & drop ===== */
+.dnd-item { display: inline-flex; touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; cursor: grab; }
+.dnd-item.dragging { opacity: 0.35; }
+.dnd-active, .dnd-active * { cursor: grabbing !important; -webkit-user-select: none; user-select: none; }
+.dnd-ghost { position: fixed; z-index: 2000; pointer-events: none; transform: translate(-50%, -120%) rotate(-4deg) scale(1.08); filter: drop-shadow(0 12px 24px rgba(0,0,0,.55)); animation: pop 0.2s cubic-bezier(0.3, 1.8, 0.5, 1); }
+.dnd-ghost .player { background: var(--ball); color: #132905; border-color: var(--ball); }
+.dnd-ghost::after { content: ''; position: absolute; left: 50%; bottom: -14px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: radial-gradient(circle at 32% 30%, #f1ff9a, var(--ball) 45%, #9fbb12); }
+.drop-area { transition: box-shadow 0.15s, background 0.15s, transform 0.15s; }
+.drop-ok { box-shadow: 0 0 0 2px rgba(212, 242, 58, 0.35) inset; }
+.drop-over { box-shadow: 0 0 0 3px var(--ball) inset, 0 0 30px -6px rgba(212, 242, 58, 0.6) !important; background-color: rgba(212, 242, 58, 0.08); }
+.pair-slot { display: inline-flex; border-radius: 12px; transition: box-shadow .15s, transform .15s; }
+.pair-slot.drop-ok { box-shadow: 0 0 0 2px rgba(212, 242, 58, 0.35); }
+.pair-slot.drop-over { box-shadow: 0 0 0 3px var(--ball); transform: scale(1.06); background: none; }
+.pair { cursor: default; position: relative; flex-wrap: wrap; }
+.pair:hover { border-color: var(--line); }
+.pair-slot-wrap { display: inline-flex; align-items: center; gap: 6px; }
+.pair-x { margin-left: auto; border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: .85rem; padding: 4px 6px; border-radius: 6px; }
+.pair-x:hover { color: var(--bad); background: rgba(248,113,113,.1); }
+.dnd-hint { font-style: normal; font-weight: 500; color: var(--muted); letter-spacing: 0; }
+.tb-handle { font-size: 1.2rem; color: var(--muted); padding: 2px 6px; cursor: grab; }
+.tb-ghost { padding: 8px 14px; border-radius: 10px; background: var(--ball); color: #132905; }
+.team-col.drop-over, .group-col.drop-over { transform: translateY(-2px); }

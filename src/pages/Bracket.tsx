@@ -3,6 +3,7 @@ import { canRun, gradeValue, groupLabel, useCurrent, useStore } from '../lib/sto
 import { autoLineup, blankMatch, generateBracket, generateLeague, makeFixedPairs } from '../lib/schedule';
 import { standings } from '../lib/standings';
 import { Empty, PageTitle, Player, Section, Team } from '../components/ui';
+import { DropZone, Draggable, type DragItem } from '../lib/dnd';
 import type { Match, Tournament } from '../lib/types';
 
 export default function Bracket() {
@@ -240,6 +241,41 @@ function League({ t }: { t: Tournament }) {
     setSel(null);
   };
 
+  // 끌어 놓기: 같은 라운드 안에서 자리 교체, 휴식 선수 투입/교체
+  const groupOk = (mid: string, pid: string) => {
+    const m = t.matches.find((x) => x.id === mid);
+    if (!m?.groupId) return true;
+    return !!t.groups.find((g) => g.id === m.groupId)?.memberIds.includes(pid);
+  };
+  const acceptSwap = (it: DragItem, round: number, mid: string | null, side?: 'A' | 'B', idx?: number) => {
+    if (!admin || it.type !== 'swap' || it.round !== round) return false;
+    if (mid === null) return false;
+    const m = t.matches.find((x) => x.id === mid);
+    if (!m || m.status !== 'scheduled') return false;
+    if (it.mid === mid && it.side === side && it.idx === idx) return false;
+    if (it.mid === null) return groupOk(mid, it.pid as string);
+    const src = t.matches.find((x) => x.id === it.mid);
+    return !!src && src.status === 'scheduled';
+  };
+  const dropSwap = (it: DragItem, mid: string | null, side?: 'A' | 'B', idx?: number, restPid?: string) =>
+    updateT((x) => {
+      const slot = (m: Match, sd: 'A' | 'B') => (sd === 'A' ? m.teamA : m.teamB);
+      if (mid && side !== undefined && idx !== undefined) {
+        const tm = x.matches.find((y) => y.id === mid)!;
+        if (it.mid === null) {
+          slot(tm, side)[idx] = it.pid as string; // 휴식 선수 투입
+        } else {
+          const sm = x.matches.find((y) => y.id === it.mid)!;
+          const a = slot(sm, it.side as 'A' | 'B');
+          const b = slot(tm, side);
+          [a[it.idx as number], b[idx]] = [b[idx], a[it.idx as number]];
+        }
+      } else if (restPid && it.mid) {
+        const sm = x.matches.find((y) => y.id === it.mid)!;
+        slot(sm, it.side as 'A' | 'B')[it.idx as number] = restPid; // 출전 선수 ↔ 휴식 선수
+      }
+    });
+
   const fairness = useMemo(() => {
     const games = new Map<string, number>();
     t.participantIds.forEach((id) => games.set(id, 0));
@@ -306,7 +342,7 @@ function League({ t }: { t: Tournament }) {
             <span>
               반복 파트너 <b>{fairness.rep}쌍</b>
             </span>
-            {admin && <span className="muted small">선수 두 명을 차례로 누르면 같은 라운드 안에서 자리를 바꿉니다.</span>}
+            {admin && <span className="muted small">선수를 다른 선수 위로 끌어 놓으면 자리가 바뀌고, 휴식 선수를 끌어 놓으면 교체 투입됩니다(휴대폰은 길게 누른 뒤). 두 명을 차례로 눌러도 됩니다.</span>}
           </div>
         )}
         {!league.length ? (
@@ -325,14 +361,25 @@ function League({ t }: { t: Tournament }) {
                   </div>
                   <div className="match-list">
                     {ms.map((m) => (
-                      <MatchLine key={m.id} t={t} m={m} sel={sel} onPick={swap} />
+                      <MatchLine key={m.id} t={t} m={m} sel={sel} onPick={swap} dnd={admin ? { accept: (it, sd, i) => acceptSwap(it, r, m.id, sd, i), drop: (it, sd, i) => dropSwap(it, m.id, sd, i) } : undefined} />
                     ))}
                   </div>
                   {resting.length > 0 && (
                     <div className="resting">
                       <span>휴식</span>
                       {resting.map((id) => (
-                        <Player key={id} id={id} hideGrade />
+                        <DropZone
+                          as="span"
+                          key={id}
+                          id={`rest-${r}-${id}`}
+                          className="pair-slot"
+                          accept={(it) => admin && it.type === 'swap' && it.round === r && it.mid !== null && groupOk(it.mid as string, id) && t.matches.find((x) => x.id === it.mid)?.status === 'scheduled'}
+                          onDrop={(it) => dropSwap(it, null, undefined, undefined, id)}
+                        >
+                          <Draggable item={{ type: 'swap', id: `rest-${r}-${id}`, pid: id, mid: null, round: r }} enabled={admin}>
+                            <Player id={id} hideGrade />
+                          </Draggable>
+                        </DropZone>
                       ))}
                     </div>
                   )}
@@ -361,13 +408,33 @@ function League({ t }: { t: Tournament }) {
   );
 }
 
-function MatchLine({ t, m, sel, onPick }: { t: Tournament; m: Match; sel: { mid: string; side: 'A' | 'B'; idx: number } | null; onPick: (mid: string, side: 'A' | 'B', idx: number) => void }) {
+function MatchLine({
+  t,
+  m,
+  sel,
+  onPick,
+  dnd,
+}: {
+  t: Tournament;
+  m: Match;
+  sel: { mid: string; side: 'A' | 'B'; idx: number } | null;
+  onPick: (mid: string, side: 'A' | 'B', idx: number) => void;
+  dnd?: { accept: (it: DragItem, side: 'A' | 'B', idx: number) => boolean; drop: (it: DragItem, side: 'A' | 'B', idx: number) => void };
+}) {
   const gi = t.groups.findIndex((g) => g.id === m.groupId);
+  const open = m.status === 'scheduled';
   const side = (s: 'A' | 'B', ids: string[]) => (
     <span className="team">
-      {ids.map((id, i) => (
-        <Player key={id + i} id={id} active={sel?.mid === m.id && sel.side === s && sel.idx === i} onClick={m.status === 'scheduled' ? () => onPick(m.id, s, i) : undefined} />
-      ))}
+      {ids.map((id, i) => {
+        const chip = <Player id={id} active={sel?.mid === m.id && sel.side === s && sel.idx === i} onClick={open ? () => onPick(m.id, s, i) : undefined} />;
+        return dnd && open ? (
+          <DropZone as="span" key={id + i} id={`slot-${m.id}-${s}-${i}`} className="pair-slot" accept={(it) => dnd.accept(it, s, i)} onDrop={(it) => dnd.drop(it, s, i)}>
+            <Draggable item={{ type: 'swap', id: `${m.id}-${s}-${i}`, pid: id, mid: m.id, side: s, idx: i, round: m.round }}>{chip}</Draggable>
+          </DropZone>
+        ) : (
+          <span key={id + i}>{chip}</span>
+        );
+      })}
     </span>
   );
   return (
