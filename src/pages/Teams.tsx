@@ -122,6 +122,22 @@ function ChungBaek({ t }: { t: Tournament }) {
       x.draft = { order: [], pick: 0, deadline: null, done: true };
     });
 
+  const hasTeamResults = t.matches.some((m) => m.stage === 'team' && m.status !== 'scheduled');
+  const assignedCount = t.teams.blue.memberIds.length + t.teams.white.memberIds.length;
+  const clearAll = () => {
+    const warn = hasTeamResults
+      ? '청백 선수 배정을 모두 취소할까요?\n이미 입력된 청백전 경기 결과와 제출된 대진도 함께 삭제됩니다. (주장 지정은 유지)'
+      : '청백 선수 배정을 모두 취소할까요?\n드래프트와 제출된 대진도 초기화됩니다. (주장 지정은 유지)';
+    if (!confirm(warn)) return;
+    updateT((x) => {
+      x.teams.blue.memberIds = [];
+      x.teams.white.memberIds = [];
+      x.draft = null;
+      x.lineups = [];
+      x.matches = x.matches.filter((m) => m.stage !== 'team');
+    });
+  };
+
   const unassign = (side: 'blue' | 'white', id: string) => {
     if (!admin) return;
     updateT((x) => void (x.teams[side].memberIds = x.teams[side].memberIds.filter((m) => m !== id)));
@@ -148,6 +164,9 @@ function ChungBaek({ t }: { t: Tournament }) {
                   ⚖️ 자동 균형 배정
                 </button>
               )}
+              <button className="btn small danger" onClick={clearAll} disabled={!assignedCount && !draft}>
+                ↺ 배정 전체 취소
+              </button>
             </div>
           )
         }
