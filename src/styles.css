@@ -2401,3 +2401,11 @@ textarea.bulk:focus { outline: none; border-color: var(--ball); box-shadow: 0 0 
   .sync-badge { display: none; }
   .pin-rows .add-row { grid-template-columns: 1fr; }
 }
+
+.modal-back { z-index: 1000; overflow-y: auto; }
+.modal { margin: auto; }
+body:has(.modal-back) { overflow: hidden; }
+.modal { width: min(380px, calc(100vw - 40px)); box-sizing: border-box; }
+.modal > * { min-width: 0; }
+.modal input { width: 100%; }
+.modal .inline .btn { flex: 1; }

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { api, ROLE_META, useStore } from '../lib/store';
 import type { Role } from '../lib/types';
 
@@ -81,7 +82,7 @@ function LoginModal({ onClose }: { onClose: () => void }) {
     } else setErr(r?.data?.error ?? '로그인하지 못했습니다.');
   };
 
-  return (
+  return createPortal(
     <div className="modal-back" onClick={onClose}>
       <form className="modal" onClick={(e) => e.stopPropagation()} onSubmit={submit}>
         <div className="modal-ball" />
@@ -105,6 +106,7 @@ function LoginModal({ onClose }: { onClose: () => void }) {
           </button>
         </div>
       </form>
-    </div>
+    </div>,
+    document.body,
   );
 }
