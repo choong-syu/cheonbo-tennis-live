@@ -1,0 +1,448 @@
+import { useMemo, useState } from 'react';
+import { canRun, gradeValue, groupLabel, useCurrent, useStore } from '../lib/store';
+import { autoLineup, blankMatch, generateBracket, generateLeague, makeFixedPairs } from '../lib/schedule';
+import { standings } from '../lib/standings';
+import { Empty, PageTitle, Player, Section, Team } from '../components/ui';
+import type { Match, Tournament } from '../lib/types';
+
+export default function Bracket() {
+  const { t } = useCurrent();
+  if (!t) return <Empty title="개설된 월례회가 없습니다" action={<a className="btn primary" href="#/create">대회 개설</a>} />;
+  return (
+    <>
+      <PageTitle kicker="대진표" title={t.type === 'chungbaek' ? '라운드별 비밀 대진' : '경기 자동 배정'}>
+        {t.type === 'chungbaek'
+          ? '양 팀 주장이 라운드마다 코트별 출전 조를 비밀 제출합니다. 두 팀 모두 제출하면 동시에 공개됩니다.'
+          : '출전 횟수 균등화 · 파트너/상대 다양화 · 연속 경기 최소화 · 코트 자동 배정'}
+      </PageTitle>
+      {t.type === 'chungbaek' ? <ChungBaekRounds t={t} /> : t.type === 'tournament' ? <Knockout t={t} /> : <League t={t} />}
+    </>
+  );
+}
+
+function ChungBaekRounds({ t }: { t: Tournament }) {
+  const { db } = useStore();
+  const { updateT } = useCurrent();
+  const admin = canRun(db);
+  const ready = t.teams.blue.memberIds.length > 0 && t.teams.white.memberIds.length > 0;
+  if (!ready) return <Empty title="선수 배정이 먼저 필요합니다" action={<a className="btn primary" href="#/teams">팀 편성으로</a>} />;
+
+  const rounds = Array.from({ length: t.settings.rounds }, (_, i) => i + 1);
+  const revealRound = (r: number) =>
+    updateT((x) => {
+      const b = x.lineups.find((l) => l.round === r && l.side === 'blue');
+      const w = x.lineups.find((l) => l.round === r && l.side === 'white');
+      if (!b || !w) return;
+      x.matches = x.matches.filter((m) => !(m.stage === 'team' && m.round === r));
+      const n = Math.min(b.pairs.length, w.pairs.length, x.settings.courts);
+      for (let c = 0; c < n; c++) x.matches.push(blankMatch('team', r, c + 1, b.pairs[c], w.pairs[c]));
+    });
+
+  return (
+    <div className="rounds">
+      {rounds.map((r) => (
+        <RoundCard key={r} t={t} r={r} admin={admin} onReveal={() => revealRound(r)} />
+      ))}
+    </div>
+  );
+}
+
+function RoundCard({ t, r, admin, onReveal }: { t: Tournament; r: number; admin: boolean; onReveal: () => void }) {
+  const { db } = useStore();
+  const { updateT } = useCurrent();
+  const b = t.lineups.find((l) => l.round === r && l.side === 'blue');
+  const w = t.lineups.find((l) => l.round === r && l.side === 'white');
+  const matches = t.matches.filter((m) => m.stage === 'team' && m.round === r);
+  const revealed = matches.length > 0;
+  const mySide = db.role === 'captain_blue' ? 'blue' : db.role === 'captain_white' ? 'white' : null;
+  const [editing, setEditing] = useState<'blue' | 'white' | null>(null);
+
+  const submit = (side: 'blue' | 'white', pairs: string[][]) => {
+    updateT((x) => {
+      x.lineups = x.lineups.filter((l) => !(l.round === r && l.side === side));
+      x.lineups.push({ round: r, side, pairs, submittedAt: Date.now() });
+      const other = x.lineups.find((l) => l.round === r && l.side !== side);
+      if (other) {
+        const bl = side === 'blue' ? pairs : other.pairs;
+        const wl = side === 'white' ? pairs : other.pairs;
+        x.matches = x.matches.filter((m) => !(m.stage === 'team' && m.round === r));
+        const n = Math.min(bl.length, wl.length, x.settings.courts);
+        for (let c = 0; c < n; c++) x.matches.push(blankMatch('team', r, c + 1, bl[c], wl[c]));
+      }
+    });
+    setEditing(null);
+  };
+
+  const prevPairs = (side: 'blue' | 'white') => t.lineups.filter((l) => l.side === side && l.round < r).map((l) => l.pairs);
+  const autoSubmit = (side: 'blue' | 'white') => {
+    const team = t.teams[side];
+    const ids = [team.captainId, ...team.memberIds].filter(Boolean) as string[];
+    submit(side, autoLineup(ids, t.settings.courts, prevPairs(side)));
+  };
+
+  const status = (side: 'blue' | 'white', l: typeof b) => (
+    <div className={'lineup-status ' + side}>
+      <b>{t.teams[side].name}</b>
+      {l ? <span className="ok">제출 완료 {revealed || mySide === side ? '' : '🔒'}</span> : <span className="wait">대기 중</span>}
+      {!revealed && (mySide === side || (admin && !l)) && (
+        <span className="inline">
+          <button className="btn tiny ghost" onClick={() => setEditing(editing === side ? null : side)}>
+            {l ? '수정' : '대진 제출'}
+          </button>
+          {admin && mySide !== side && !l && (
+            <button className="btn tiny ghost" onClick={() => autoSubmit(side)} title="주장 부재 시 운영진 자동 제출">
+              자동
+            </button>
+          )}
+        </span>
+      )}
+    </div>
+  );
+
+  return (
+    <div className={'round-card' + (revealed ? ' revealed' : '')}>
+      <div className="round-head">
+        <span className="round-no">R{r}</span>
+        <div className="round-status">
+          {status('blue', b)}
+          <span className="vs">VS</span>
+          {status('white', w)}
+        </div>
+      </div>
+      {editing && (
+        <LineupForm
+          t={t}
+          side={editing}
+          initial={(editing === 'blue' ? b : w)?.pairs}
+          prev={prevPairs(editing)}
+          onSubmit={(p) => submit(editing, p)}
+          onCancel={() => setEditing(null)}
+        />
+      )}
+      {mySide && !revealed && (mySide === 'blue' ? b : w) && !editing && (
+        <div className="my-lineup">
+          <span className="kicker-sm">내가 제출한 대진 (상대에게 비공개)</span>
+          {(mySide === 'blue' ? b : w)!.pairs.map((p, i) => (
+            <div key={i} className="lu-row">
+              <span className="court-no">코트 {i + 1}</span>
+              <Team ids={p} tone={mySide} />
+            </div>
+          ))}
+        </div>
+      )}
+      {revealed ? (
+        <div className="match-list">
+          {matches.map((m) => (
+            <div key={m.id} className={'match-row ' + m.status}>
+              <span className="court-no">코트 {m.court}</span>
+              <Team ids={m.teamA} tone="blue" />
+              <span className="score-mini">{m.status === 'scheduled' ? 'vs' : `${m.scoreA} : ${m.scoreB}`}</span>
+              <Team ids={m.teamB} tone="white" />
+            </div>
+          ))}
+        </div>
+      ) : (
+        b && w && admin && <button className="btn small primary" onClick={onReveal}>대진 공개</button>
+      )}
+    </div>
+  );
+}
+
+function LineupForm({ t, side, initial, prev, onSubmit, onCancel }: { t: Tournament; side: 'blue' | 'white'; initial?: string[][]; prev: string[][][]; onSubmit: (p: string[][]) => void; onCancel: () => void }) {
+  const team = t.teams[side];
+  const ids = [team.captainId, ...team.memberIds].filter(Boolean) as string[];
+  const courts = Math.min(t.settings.courts, Math.floor(ids.length / 2));
+  const [pairs, setPairs] = useState<string[][]>(() => initial ?? Array.from({ length: courts }, () => ['', '']));
+  const { db } = useStore();
+  const name = (id: string) => db.members.find((m) => m.id === id)?.name ?? '';
+  const used = new Set(pairs.flat().filter(Boolean));
+  const games = new Map<string, number>();
+  prev.flat(2).forEach((id) => games.set(id, (games.get(id) ?? 0) + 1));
+  const valid = pairs.every((p) => p[0] && p[1] && p[0] !== p[1]);
+
+  return (
+    <div className={'lineup-form ' + side}>
+      <div className="lf-head">
+        <b>{team.name} 대진 작성</b>
+        <button className="btn tiny ghost" onClick={() => setPairs(autoLineup(ids, courts, prev))}>
+          🎲 자동 추천
+        </button>
+      </div>
+      {pairs.map((p, i) => (
+        <div key={i} className="lf-row">
+          <span className="court-no">코트 {i + 1}</span>
+          {[0, 1].map((k) => (
+            <select
+              key={k}
+              value={p[k]}
+              onChange={(e) =>
+                setPairs((old) => {
+                  const n = old.map((x) => [...x]);
+                  n[i][k] = e.target.value;
+                  return n;
+                })
+              }
+            >
+              <option value="">선수 선택</option>
+              {ids.map((id) => (
+                <option key={id} value={id} disabled={used.has(id) && p[k] !== id}>
+                  {name(id)} ({games.get(id) ?? 0}경기)
+                </option>
+              ))}
+            </select>
+          ))}
+        </div>
+      ))}
+      <div className="inline">
+        <button className="btn small primary" disabled={!valid} onClick={() => onSubmit(pairs)}>
+          🔒 비밀 제출
+        </button>
+        <button className="btn small ghost" onClick={onCancel}>
+          취소
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** 리그 단계 (조별/개인 복식/고정 복식/리그+토너먼트) */
+function League({ t }: { t: Tournament }) {
+  const { db } = useStore();
+  const { updateT } = useCurrent();
+  const admin = canRun(db);
+  const [sel, setSel] = useState<{ mid: string; side: 'A' | 'B'; idx: number } | null>(null);
+  const league = t.matches.filter((m) => m.stage === 'league');
+  const ko = t.matches.filter((m) => m.stage === 'knockout');
+  const isGroup = t.type === 'group' || t.type === 'league_tournament';
+  const needPairs = t.type === 'fixed_doubles' || (isGroup && t.groupFormat === 'fixed');
+
+  const gen = () => {
+    if (league.some((m) => m.status !== 'scheduled') && !confirm('이미 입력된 결과가 있습니다. 대진을 다시 생성하면 결과가 지워집니다. 계속할까요?')) return;
+    updateT((x, d) => {
+      const g = (id: string) => gradeValue(d.members.find((m) => m.id === id)?.grade ?? 'B');
+      x.matches = generateLeague(x, g);
+      x.status = 'running';
+    });
+  };
+
+  const swap = (mid: string, side: 'A' | 'B', idx: number) => {
+    if (!admin) return;
+    if (!sel) return setSel({ mid, side, idx });
+    if (sel.mid === mid && sel.side === side && sel.idx === idx) return setSel(null);
+    updateT((x) => {
+      const m1 = x.matches.find((m) => m.id === sel.mid)!;
+      const m2 = x.matches.find((m) => m.id === mid)!;
+      if (m1.round !== m2.round || m1.status !== 'scheduled' || m2.status !== 'scheduled') return;
+      const t1 = sel.side === 'A' ? m1.teamA : m1.teamB;
+      const t2 = side === 'A' ? m2.teamA : m2.teamB;
+      [t1[sel.idx], t2[idx]] = [t2[idx], t1[sel.idx]];
+    });
+    setSel(null);
+  };
+
+  const fairness = useMemo(() => {
+    const games = new Map<string, number>();
+    t.participantIds.forEach((id) => games.set(id, 0));
+    const partner = new Map<string, number>();
+    for (const m of league) {
+      [...m.teamA, ...m.teamB].forEach((id) => games.set(id, (games.get(id) ?? 0) + 1));
+      for (const tm of [m.teamA, m.teamB])
+        if (tm.length === 2) {
+          const k = [...tm].sort().join('|');
+          partner.set(k, (partner.get(k) ?? 0) + 1);
+        }
+    }
+    const v = [...games.values()];
+    const rep = [...partner.values()].filter((x) => x > 1).length;
+    return { min: Math.min(...v), max: Math.max(...v), rep };
+  }, [league, t.participantIds]);
+
+  const makeFinals = () => {
+    updateT((x, d) => {
+      const g = (id: string) => gradeValue(d.members.find((m) => m.id === id)?.grade ?? 'B');
+      const lg = x.matches.filter((m) => m.stage === 'league');
+      const unitMode = x.groupFormat === 'fixed' ? 'unit' : 'individual';
+      const lists = x.groups.map((gr) => standings(x, lg.filter((m) => m.groupId === gr.id), unitMode).slice(0, x.advancePerGroup));
+      // 교차 시드: 1위들 먼저, 그 다음 2위들…
+      const qualified: string[][] = [];
+      for (let k = 0; k < x.advancePerGroup; k++) lists.forEach((l) => l[k] && qualified.push(l[k].ids));
+      let units = qualified;
+      if (x.groupFormat === 'rotate' && x.knockoutUnit === 'doubles') {
+        const ids = qualified.flat();
+        units = makeFixedPairs(ids, g);
+      }
+      const startRound = Math.max(0, ...lg.map((m) => m.round)) + 1;
+      x.matches = [...lg, ...generateBracket(units, x.settings.courts, startRound)];
+    });
+  };
+
+  const rounds = [...new Set(league.map((m) => m.round))].sort((a, b) => a - b);
+  const leagueDone = league.length > 0 && league.every((m) => m.status === 'done');
+  const ready = !needPairs || t.fixedPairs.length >= 2;
+
+  return (
+    <>
+      <Section
+        title="리그 대진"
+        sub={`코트 ${t.settings.courts}개 · 라운드 ${t.settings.rounds}회`}
+        right={
+          admin && (
+            <button className="btn small primary" onClick={gen} disabled={!ready}>
+              {league.length ? '🔄 다시 생성' : '⚡ 자동 대진 생성'}
+            </button>
+          )
+        }
+      >
+        {!ready && (
+          <div className="warn-box">
+            고정 파트너 편성이 필요합니다. <a href="#/teams">파트너 편성 →</a>
+          </div>
+        )}
+        {league.length > 0 && (
+          <div className="fair">
+            <span>
+              선수별 출전 <b>{fairness.min}~{fairness.max}경기</b>
+            </span>
+            <span>
+              반복 파트너 <b>{fairness.rep}쌍</b>
+            </span>
+            {admin && <span className="muted small">선수 두 명을 차례로 누르면 같은 라운드 안에서 자리를 바꿉니다.</span>}
+          </div>
+        )}
+        {!league.length ? (
+          <Empty title="아직 대진이 없습니다">편성을 마친 뒤 자동 대진 생성을 누르세요.</Empty>
+        ) : (
+          <div className="rounds">
+            {rounds.map((r) => {
+              const ms = league.filter((m) => m.round === r).sort((a, b) => a.court - b.court);
+              const playing = new Set(ms.flatMap((m) => [...m.teamA, ...m.teamB]));
+              const resting = t.participantIds.filter((id) => !playing.has(id));
+              return (
+                <div key={r} className="round-card">
+                  <div className="round-head">
+                    <span className="round-no">R{r}</span>
+                    <span className="muted small">휴식 {resting.length}명</span>
+                  </div>
+                  <div className="match-list">
+                    {ms.map((m) => (
+                      <MatchLine key={m.id} t={t} m={m} sel={sel} onPick={swap} />
+                    ))}
+                  </div>
+                  {resting.length > 0 && (
+                    <div className="resting">
+                      <span>휴식</span>
+                      {resting.map((id) => (
+                        <Player key={id} id={id} hideGrade />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Section>
+      {t.type === 'league_tournament' && (
+        <Section
+          title="본선 토너먼트"
+          sub={`조별 상위 ${t.advancePerGroup}명(팀) 진출`}
+          right={
+            admin && (
+              <button className="btn small primary" disabled={!leagueDone} onClick={makeFinals} title={leagueDone ? '' : '예선 리그가 모두 끝나야 생성됩니다'}>
+                🏆 본선 대진 생성
+              </button>
+            )
+          }
+        >
+          {ko.length ? <BracketView matches={ko} /> : <p className="muted">예선 리그가 모두 끝나면 본선 대진을 생성할 수 있습니다.</p>}
+        </Section>
+      )}
+    </>
+  );
+}
+
+function MatchLine({ t, m, sel, onPick }: { t: Tournament; m: Match; sel: { mid: string; side: 'A' | 'B'; idx: number } | null; onPick: (mid: string, side: 'A' | 'B', idx: number) => void }) {
+  const gi = t.groups.findIndex((g) => g.id === m.groupId);
+  const side = (s: 'A' | 'B', ids: string[]) => (
+    <span className="team">
+      {ids.map((id, i) => (
+        <Player key={id + i} id={id} active={sel?.mid === m.id && sel.side === s && sel.idx === i} onClick={m.status === 'scheduled' ? () => onPick(m.id, s, i) : undefined} />
+      ))}
+    </span>
+  );
+  return (
+    <div className={'match-row ' + m.status}>
+      <span className="court-no">
+        코트 {m.court}
+        {gi >= 0 && <em>{groupLabel(t, gi)}</em>}
+      </span>
+      {side('A', m.teamA)}
+      <span className="score-mini">{m.status === 'scheduled' ? 'vs' : `${m.scoreA} : ${m.scoreB}`}</span>
+      {side('B', m.teamB)}
+    </div>
+  );
+}
+
+function Knockout({ t }: { t: Tournament }) {
+  const { db } = useStore();
+  const { updateT } = useCurrent();
+  const admin = canRun(db);
+  const units = t.knockoutUnit === 'doubles' ? t.fixedPairs : t.participantIds.map((x) => [x]);
+  const gen = () => {
+    if (t.matches.some((m) => m.status === 'done' && !m.label?.includes('부전승')) && !confirm('기존 결과가 지워집니다. 다시 생성할까요?')) return;
+    updateT((x, d) => {
+      const g = (id: string) => gradeValue(d.members.find((m) => m.id === id)?.grade ?? 'B');
+      const seeded = [...units].sort((a, b) => b.reduce((s, id) => s + g(id), 0) - a.reduce((s, id) => s + g(id), 0) || Math.random() - 0.5);
+      x.matches = generateBracket(seeded, x.settings.courts);
+      x.status = 'running';
+    });
+  };
+  return (
+    <Section
+      title="토너먼트 대진"
+      sub={`${units.length}${t.knockoutUnit === 'doubles' ? '팀' : '명'} 참가 · 비공개 등급 기준 시드 배정`}
+      right={
+        admin && (
+          <button className="btn small primary" onClick={gen} disabled={units.length < 2}>
+            {t.matches.length ? '🔄 다시 생성' : '⚡ 대진 생성'}
+          </button>
+        )
+      }
+    >
+      {units.length < 2 && (
+        <div className="warn-box">
+          {t.knockoutUnit === 'doubles' ? '복식 파트너 편성이 필요합니다.' : '참가자가 2명 이상 필요합니다.'} <a href={t.knockoutUnit === 'doubles' ? '#/teams' : '#/members'}>편성하기 →</a>
+        </div>
+      )}
+      {t.matches.length ? <BracketView matches={t.matches} /> : <Empty title="아직 대진이 없습니다" />}
+    </Section>
+  );
+}
+
+export function BracketView({ matches }: { matches: Match[] }) {
+  const cols = [...new Set(matches.map((m) => m.round))].sort((a, b) => a - b);
+  return (
+    <div className="bracket">
+      {cols.map((r) => {
+        const ms = matches.filter((m) => m.round === r);
+        return (
+          <div key={r} className="bracket-col">
+            <span className="kicker-sm">{ms[0]?.label?.replace(' · 부전승', '')}</span>
+            {ms.map((m) => (
+              <div key={m.id} className={'bracket-match ' + m.status}>
+                <div className={'bm-side' + (m.winner === 'A' ? ' win' : '')}>
+                  <Team ids={m.teamA} />
+                  <b>{m.status !== 'scheduled' && m.teamB.length ? m.scoreA : ''}</b>
+                </div>
+                <div className={'bm-side' + (m.winner === 'B' ? ' win' : '')}>
+                  <Team ids={m.teamB} />
+                  <b>{m.status !== 'scheduled' && m.teamA.length ? m.scoreB : ''}</b>
+                </div>
+              </div>
+            ))}
+          </div>
+        );
+      })}
+    </div>
+  );
+}

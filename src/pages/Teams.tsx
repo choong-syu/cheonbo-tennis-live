@@ -1,0 +1,398 @@
+import { useEffect, useState } from 'react';
+import { canRun, canSeeGrade, gradeValue, groupLabel, useCurrent, useStore } from '../lib/store';
+import { Empty, PageTitle, Player, Section, Segmented } from '../components/ui';
+import { makeFixedPairs } from '../lib/schedule';
+import type { Tournament } from '../lib/types';
+
+export default function Teams() {
+  const { t } = useCurrent();
+  if (!t) return <Empty title="개설된 월례회가 없습니다" action={<a className="btn primary" href="#/create">대회 개설</a>} />;
+  const isGroup = t.type === 'group' || t.type === 'league_tournament';
+  const needsPairs = t.type === 'fixed_doubles' || (t.type === 'tournament' && t.knockoutUnit === 'doubles') || (isGroup && t.groupFormat === 'fixed');
+  return (
+    <>
+      <PageTitle kicker="팀·조 편성" title={t.type === 'chungbaek' ? '청백 선수 배정' : isGroup ? '조 편성' : '참가자 편성'}>
+        {t.type === 'chungbaek'
+          ? '주장이 번갈아 선수를 지명합니다. 지명 시간이 지나면 자동 배정됩니다.'
+          : '내부 실력 등급은 균형 편성에만 쓰이고, 일반 회원에게는 공개되지 않습니다.'}
+      </PageTitle>
+      {t.type === 'chungbaek' && <ChungBaek t={t} />}
+      {isGroup && <Groups t={t} />}
+      {needsPairs && <Pairs t={t} />}
+      {t.type === 'indiv_doubles' && (
+        <Section title="파트너 순환 복식" sub="고정 조 없이 매 라운드 파트너가 바뀝니다. 대진표에서 자동 생성하세요.">
+          <div className="chips">
+            {t.participantIds.map((id) => (
+              <Player key={id} id={id} />
+            ))}
+          </div>
+          <a className="btn primary mt" href="#/bracket">
+            대진표 자동 생성 →
+          </a>
+        </Section>
+      )}
+    </>
+  );
+}
+
+function useNow(ms = 1000) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const i = setInterval(() => setNow(Date.now()), ms);
+    return () => clearInterval(i);
+  }, [ms]);
+  return now;
+}
+
+function ChungBaek({ t }: { t: Tournament }) {
+  const { db } = useStore();
+  const { updateT } = useCurrent();
+  const now = useNow();
+  const admin = canRun(db);
+  const caps = [t.teams.blue.captainId, t.teams.white.captainId];
+  const assigned = new Set([...t.teams.blue.memberIds, ...t.teams.white.memberIds, ...caps.filter(Boolean)] as string[]);
+  const pool = t.participantIds.filter((id) => !assigned.has(id));
+  const draft = t.draft;
+  const turn = draft && !draft.done ? draft.order[draft.pick] : null;
+  const canPick = (side: 'blue' | 'white') => admin || db.role === `captain_${side}`;
+  const remain = draft?.deadline ? Math.max(0, draft.deadline - now) : 0;
+
+  const pick = (id: string) =>
+    updateT((x) => {
+      const d = x.draft;
+      if (!d || d.done) return;
+      const side = d.order[d.pick];
+      x.teams[side].memberIds.push(id);
+      d.pick++;
+      const left = d.order.length - d.pick;
+      if (left <= 0) {
+        d.done = true;
+        d.deadline = null;
+      } else {
+        const mins = left <= 2 ? x.settings.draftFinal : x.settings.draftNormal;
+        d.deadline = Date.now() + mins * 60000;
+      }
+    });
+
+  // 시간 초과 → 자동 배정
+  useEffect(() => {
+    if (draft && !draft.done && draft.deadline && now > draft.deadline && pool.length) {
+      pick(pool[Math.floor(Math.random() * pool.length)]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [now]);
+
+  const startDraft = () => {
+    if (!t.teams.blue.captainId || !t.teams.white.captainId) {
+      alert('대회 개설 메뉴에서 양 팀 주장을 먼저 지정하세요.');
+      return;
+    }
+    updateT((x) => {
+      x.teams.blue.memberIds = [];
+      x.teams.white.memberIds = [];
+      const capSet = new Set([x.teams.blue.captainId, x.teams.white.captainId]);
+      const n = x.participantIds.filter((id) => !capSet.has(id)).length;
+      // 1-2-2-2… 스네이크 대신 교대 지명 (청 먼저)
+      const order = Array.from({ length: n }, (_, i) => (i % 2 === 0 ? 'blue' : 'white') as 'blue' | 'white');
+      x.draft = { order, pick: 0, deadline: Date.now() + x.settings.draftNormal * 60000, done: n === 0 };
+      x.matches = x.matches.filter((m) => m.stage !== 'team');
+      x.lineups = [];
+    });
+  };
+
+  const autoBalance = () =>
+    updateT((x, d) => {
+      const g = (id: string) => gradeValue(d.members.find((m) => m.id === id)?.grade ?? 'B');
+      const capSet = new Set([x.teams.blue.captainId, x.teams.white.captainId]);
+      const rest = x.participantIds.filter((id) => !capSet.has(id)).sort((a, b) => g(b) - g(a) || Math.random() - 0.5);
+      x.teams.blue.memberIds = [];
+      x.teams.white.memberIds = [];
+      let sb = x.teams.blue.captainId ? g(x.teams.blue.captainId) : 0;
+      let sw = x.teams.white.captainId ? g(x.teams.white.captainId) : 0;
+      for (const id of rest) {
+        const toBlue = x.teams.blue.memberIds.length < x.teams.white.memberIds.length || (x.teams.blue.memberIds.length === x.teams.white.memberIds.length && sb <= sw);
+        if (toBlue) {
+          x.teams.blue.memberIds.push(id);
+          sb += g(id);
+        } else {
+          x.teams.white.memberIds.push(id);
+          sw += g(id);
+        }
+      }
+      x.draft = { order: [], pick: 0, deadline: null, done: true };
+    });
+
+  const unassign = (side: 'blue' | 'white', id: string) => {
+    if (!admin) return;
+    updateT((x) => void (x.teams[side].memberIds = x.teams[side].memberIds.filter((m) => m !== id)));
+  };
+  const manualAdd = (side: 'blue' | 'white', id: string) => updateT((x) => void x.teams[side].memberIds.push(id));
+
+  const mm = String(Math.floor(remain / 60000)).padStart(1, '0');
+  const ss = String(Math.floor((remain % 60000) / 1000)).padStart(2, '0');
+  const lastPicks = draft && draft.order.length - draft.pick <= 2;
+
+  return (
+    <>
+      <Section
+        title="드래프트"
+        sub={`일반 지명 ${t.settings.draftNormal}분 · 최종 지명 ${t.settings.draftFinal}분`}
+        right={
+          admin && (
+            <div className="inline">
+              <button className="btn small primary" onClick={startDraft}>
+                {draft ? '드래프트 다시 시작' : '드래프트 시작'}
+              </button>
+              {canSeeGrade(db) && (
+                <button className="btn small ghost" onClick={autoBalance} title="비공개 등급으로 균형 배정">
+                  ⚖️ 자동 균형 배정
+                </button>
+              )}
+            </div>
+          )
+        }
+      >
+        {turn ? (
+          <div className={'draft-turn ' + turn}>
+            <div className="turn-ball" />
+            <div>
+              <span className="kicker-sm">
+                {draft!.pick + 1} / {draft!.order.length} 지명 {lastPicks && '· 최종 배정'}
+              </span>
+              <b>{t.teams[turn].name} 주장 지명 차례</b>
+            </div>
+            <div className={'countdown' + (remain < 30000 ? ' warn' : '')}>
+              {mm}:{ss}
+            </div>
+          </div>
+        ) : draft?.done ? (
+          <div className="draft-turn done">✅ 선수 배정이 완료되었습니다. 대진표에서 라운드별 비밀 대진을 제출하세요.</div>
+        ) : (
+          <p className="muted">드래프트를 시작하면 청팀부터 교대로 선수를 지명합니다.</p>
+        )}
+
+        <div className="pool">
+          <span className="kicker-sm">미배정 선수 {pool.length}명</span>
+          <div className="chips">
+            {pool.map((id) => (
+              <span key={id} className="pool-item">
+                <Player id={id} onClick={turn && canPick(turn) ? () => pick(id) : undefined} />
+                {!turn && admin && (
+                  <span className="mini-actions">
+                    <button onClick={() => manualAdd('blue', id)}>청</button>
+                    <button onClick={() => manualAdd('white', id)}>백</button>
+                  </span>
+                )}
+              </span>
+            ))}
+            {!pool.length && <span className="muted small">모든 선수가 배정되었습니다.</span>}
+          </div>
+        </div>
+      </Section>
+
+      <div className="vs-board">
+        {(['blue', 'white'] as const).map((side) => (
+          <div key={side} className={'team-col ' + side + (turn === side ? ' turn' : '')}>
+            <div className="team-col-head">
+              <b>{t.teams[side].name}</b>
+              <span>{t.teams[side].memberIds.length + (t.teams[side].captainId ? 1 : 0)}명</span>
+            </div>
+            {t.teams[side].captainId && (
+              <div className="captain">
+                <span className="c-tag">주장</span>
+                <Player id={t.teams[side].captainId!} tone={side} />
+              </div>
+            )}
+            <div className="chips">
+              {t.teams[side].memberIds.map((id) => (
+                <Player key={id} id={id} tone={side} onClick={admin ? () => unassign(side, id) : undefined} />
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
+function Groups({ t }: { t: Tournament }) {
+  const { db } = useStore();
+  const { updateT } = useCurrent();
+  const admin = canRun(db);
+  const [sel, setSel] = useState<string | null>(null);
+  const [mode, setMode] = useState<'balanced' | 'tiered' | 'random'>('balanced');
+  const inGroups = new Set(t.groups.flatMap((g) => g.memberIds));
+  const loose = t.participantIds.filter((id) => !inGroups.has(id));
+
+  const auto = () =>
+    updateT((x, d) => {
+      const g = (id: string) => gradeValue(d.members.find((m) => m.id === id)?.grade ?? 'B');
+      const n = x.groups.length || 2;
+      const ids = [...x.participantIds].sort(() => Math.random() - 0.5);
+      x.groups.forEach((gr) => (gr.memberIds = []));
+      if (mode === 'random') ids.forEach((id, i) => x.groups[i % n].memberIds.push(id));
+      else if (mode === 'balanced') {
+        ids.sort((a, b) => g(b) - g(a));
+        ids.forEach((id, i) => {
+          const r = Math.floor(i / n);
+          const k = r % 2 === 0 ? i % n : n - 1 - (i % n);
+          x.groups[k].memberIds.push(id);
+        });
+      } else {
+        ids.sort((a, b) => g(b) - g(a));
+        const size = Math.ceil(ids.length / n);
+        ids.forEach((id, i) => x.groups[Math.min(n - 1, Math.floor(i / size))].memberIds.push(id));
+      }
+      x.matches = [];
+    });
+
+  const moveTo = (gid: string) => {
+    if (!sel) return;
+    updateT((x) => {
+      x.groups.forEach((g) => (g.memberIds = g.memberIds.filter((m) => m !== sel)));
+      x.groups.find((g) => g.id === gid)!.memberIds.push(sel);
+      x.matches = x.matches.filter((m) => m.stage !== 'league');
+    });
+    setSel(null);
+  };
+
+  const toggleCourt = (gid: string, c: number) =>
+    updateT((x) => {
+      const g = x.groups.find((y) => y.id === gid)!;
+      g.courts = g.courts.includes(c) ? g.courts.filter((y) => y !== c) : [...g.courts, c].sort();
+      x.groups.forEach((o) => o.id !== gid && (o.courts = o.courts.filter((y) => y !== c)));
+    });
+
+  if (!t.groups.length) return <Empty title="조가 아직 없습니다" action={<a className="btn primary" href="#/create">조 개수 설정</a>} />;
+
+  return (
+    <Section
+      title="조별 소속 선수"
+      sub={sel ? '이동할 조의 “여기로 이동”을 누르세요.' : '선수를 눌러 선택한 뒤 다른 조로 옮길 수 있습니다.'}
+      right={
+        admin && (
+          <div className="inline wrap">
+            {canSeeGrade(db) && (
+              <Segmented
+                value={mode}
+                onChange={setMode}
+                options={[
+                  { value: 'balanced', label: '균형 편성' },
+                  { value: 'tiered', label: '수준별' },
+                  { value: 'random', label: '무작위' },
+                ]}
+              />
+            )}
+            <button className="btn small primary" onClick={auto}>
+              자동 편성
+            </button>
+          </div>
+        )
+      }
+    >
+      {loose.length > 0 && (
+        <div className="warn-box">
+          미배정 {loose.length}명:{' '}
+          {loose.map((id) => (
+            <Player key={id} id={id} active={sel === id} onClick={admin ? () => setSel(sel === id ? null : id) : undefined} />
+          ))}
+        </div>
+      )}
+      <div className="group-cols">
+        {t.groups.map((g, i) => (
+          <div key={g.id} className="group-col">
+            <div className="group-col-head">
+              <b>{groupLabel(t, i)}</b>
+              <span>{g.memberIds.length}명</span>
+              {sel && !g.memberIds.includes(sel) && (
+                <button className="btn tiny primary" onClick={() => moveTo(g.id)}>
+                  여기로 이동
+                </button>
+              )}
+            </div>
+            <div className="chips">
+              {g.memberIds.map((id) => (
+                <Player key={id} id={id} active={sel === id} onClick={admin ? () => setSel(sel === id ? null : id) : undefined} />
+              ))}
+            </div>
+            <div className="court-pick">
+              <span className="small muted">전용 코트</span>
+              {Array.from({ length: t.settings.courts }, (_, c) => c + 1).map((c) => (
+                <button key={c} disabled={!admin} className={'court-chip' + (g.courts.includes(c) ? ' on' : '')} onClick={() => toggleCourt(g.id, c)}>
+                  {c}
+                </button>
+              ))}
+              {!g.courts.length && <span className="small muted">자동</span>}
+            </div>
+          </div>
+        ))}
+      </div>
+      <a className="btn primary mt" href="#/bracket">
+        대진표 자동 생성 →
+      </a>
+    </Section>
+  );
+}
+
+function Pairs({ t }: { t: Tournament }) {
+  const { db } = useStore();
+  const { updateT } = useCurrent();
+  const admin = canRun(db);
+  const [sel, setSel] = useState<string | null>(null);
+  const paired = new Set(t.fixedPairs.flat());
+  const single = t.participantIds.filter((id) => !paired.has(id));
+
+  const auto = () =>
+    updateT((x, d) => {
+      const g = (id: string) => gradeValue(d.members.find((m) => m.id === id)?.grade ?? 'B');
+      if (x.type === 'group' || x.type === 'league_tournament') x.fixedPairs = x.groups.flatMap((gr) => makeFixedPairs(gr.memberIds, g));
+      else x.fixedPairs = makeFixedPairs(x.participantIds, g);
+      x.matches = [];
+    });
+
+  const tap = (id: string) => {
+    if (!admin) return;
+    if (!sel) return setSel(id);
+    if (sel === id) return setSel(null);
+    updateT((x) => {
+      x.fixedPairs.push([sel, id]);
+      x.matches = [];
+    });
+    setSel(null);
+  };
+
+  return (
+    <Section
+      title="고정 파트너 편성"
+      sub="선수 두 명을 차례로 눌러 짝을 만들고, 짝을 누르면 해제됩니다."
+      right={
+        admin && (
+          <button className="btn small primary" onClick={auto}>
+            ⚖️ 균형 자동 짝짓기
+          </button>
+        )
+      }
+    >
+      <div className="pairs">
+        {t.fixedPairs.map((p, i) => (
+          <button key={i} className="pair" disabled={!admin} onClick={() => updateT((x) => void ((x.fixedPairs = x.fixedPairs.filter((_, j) => j !== i)), (x.matches = [])))}>
+            <span className="pair-no">{i + 1}</span>
+            <Player id={p[0]} />
+            <span className="amp">&</span>
+            <Player id={p[1]} />
+          </button>
+        ))}
+      </div>
+      {single.length > 0 && (
+        <div className="pool">
+          <span className="kicker-sm">짝 없는 선수 {single.length}명</span>
+          <div className="chips">
+            {single.map((id) => (
+              <Player key={id} id={id} active={sel === id} onClick={admin ? () => tap(id) : undefined} />
+            ))}
+          </div>
+        </div>
+      )}
+    </Section>
+  );
+}
