@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { canRun, uid, useCurrent, useStore } from '../lib/store';
+import { canEditGrade, canRun, uid, useCurrent, useStore } from '../lib/store';
+import type { Grade } from '../lib/types';
 import { Locked, PageTitle, Section, Toggle } from '../components/ui';
 
 export default function Members() {
@@ -9,6 +10,8 @@ export default function Members() {
   const [name, setName] = useState('');
   const [age, setAge] = useState('50대');
   const [q, setQ] = useState('');
+  const [bulk, setBulk] = useState('');
+  const [msg, setMsg] = useState('');
 
   if (db.role === 'member' || db.role === 'captain_blue' || db.role === 'captain_white')
     return (
@@ -22,11 +25,51 @@ export default function Members() {
     if (!name.trim()) return;
     update((d) => {
       const id = 'm' + uid();
-      d.members.push({ id, name: name.trim(), grade: 'B', ageGroup: age, active: true });
+      d.members.push({ id, name: name.trim(), ageGroup: age, active: true });
       const cur = d.tournaments.find((x) => x.id === d.currentId);
       if (cur && cur.status === 'setup') cur.participantIds.push(id);
     });
     setName('');
+  };
+
+  const parse = (txt: string) =>
+    txt
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => {
+        const tok = line.split(/[\s,\t|]+/).filter(Boolean);
+        const name = tok.find((x) => /[가-힣A-Za-z]{2,}/.test(x) && !/^[ABCabc]$/.test(x) && !/^(이름|연령대|등급|번호)$/.test(x));
+        const nums = tok.filter((x) => /^\d{2}(대)?$/.test(x)).map((x) => parseInt(x, 10));
+        const age = nums.find((n) => n >= 20 && n <= 90);
+        const g = [...tok].reverse().find((x) => /^[ABCabc]$/.test(x));
+        return name ? { name, ageGroup: age ? `${age}대` : undefined, grade: g ? (g.toUpperCase() as Grade) : undefined } : null;
+      })
+      .filter((x): x is { name: string; ageGroup: string | undefined; grade: Grade | undefined } => !!x);
+
+  const preview = parse(bulk);
+  const importBulk = () => {
+    if (!preview.length) return;
+    const allowGrade = canEditGrade(db);
+    let added = 0;
+    let updated = 0;
+    update((d) => {
+      const cur = d.tournaments.find((x) => x.id === d.currentId);
+      for (const r of preview) {
+        let m = d.members.find((x) => x.name === r.name);
+        if (m) updated++;
+        else {
+          m = { id: 'm' + uid(), name: r.name, ageGroup: r.ageGroup ?? '50대', active: true };
+          d.members.push(m);
+          added++;
+        }
+        if (r.ageGroup) m.ageGroup = r.ageGroup;
+        if (allowGrade && r.grade) m.grade = r.grade;
+        if (cur && !cur.participantIds.includes(m.id)) cur.participantIds.push(m.id);
+      }
+    });
+    setMsg(`추가 ${added}명 · 갱신 ${updated}명${allowGrade ? ' · 등급 반영' : ' · 등급은 권한이 없어 제외'}`);
+    setBulk('');
   };
 
   const inT = new Set(t?.participantIds ?? []);
@@ -63,6 +106,30 @@ export default function Members() {
           </button>
         </div>
       </Section>
+      {admin && (
+        <Section title="명단 일괄 입력" sub="표를 그대로 붙여 넣으세요. 한 줄에 ‘이름 연령대 등급’ (번호·머리글은 자동 무시). 같은 이름은 갱신됩니다.">
+          <textarea className="bulk" rows={6} placeholder={'1  홍길동  50  a\n2  김철수  60  B'} value={bulk} onChange={(e) => setBulk(e.target.value)} />
+          {preview.length > 0 && (
+            <div className="bulk-preview">
+              <span className="kicker-sm">인식된 회원 {preview.length}명</span>
+              <div className="chips">
+                {preview.map((r, i) => (
+                  <span key={i} className="player">
+                    {r.name} <small className="muted">{r.ageGroup ?? ''}</small>
+                    {r.grade && canEditGrade(db) && <em className={'g g-' + r.grade}>{r.grade}</em>}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="inline mt">
+            <button className="btn primary" disabled={!preview.length} onClick={importBulk}>
+              {preview.length ? `${preview.length}명 저장하고 이번 대회 참가로 등록` : '명단 저장'}
+            </button>
+            {msg && <span className="ok-text">✓ {msg}</span>}
+          </div>
+        </Section>
+      )}
       <Section
         title={`회원 목록 (${db.members.length}명)`}
         sub={t ? `${t.name} 참가 ${inT.size}명` : undefined}

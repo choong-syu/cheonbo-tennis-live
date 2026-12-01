@@ -1,7 +1,7 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import type { DB, Member, Role, Settings, Tournament, TournamentType, Grade } from './types';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { DB, Role, Settings, Tournament, TournamentType, Grade } from './types';
 
-const KEY = 'cheonbo-tennis-live:v1';
+const KEY = 'cheonbo-tennis-live:v2';
 
 export const uid = () =>
   (typeof crypto !== 'undefined' && 'randomUUID' in crypto
@@ -81,14 +81,6 @@ export const GROUP_NAME_PRESETS: Record<string, string[]> = {
   number: ['1조', '2조', '3조', '4조'],
 };
 
-const NAMES = [
-  '김도윤', '이서준', '박하준', '최민준', '정우진', '강지호', '조현우', '윤시우',
-  '장준서', '임건우', '한유준', '오승민', '서지환', '신동현', '권태윤', '황재원',
-  '안성호', '송민재', '전태호', '홍기현', '유승훈', '고영진', '문정우', '배성민',
-];
-const GRADES: Grade[] = ['A', 'B', 'C', 'B', 'A', 'C', 'B', 'C', 'A', 'B', 'C', 'B', 'A', 'C', 'B', 'B', 'A', 'C', 'B', 'C', 'A', 'B', 'C', 'B'];
-const AGES = ['40대', '50대', '60대', '50대', '40대', '60대'];
-
 export function newTournament(type: TournamentType, defaults: Settings, participantIds: string[]): Tournament {
   const d = new Date();
   return {
@@ -118,24 +110,13 @@ export function newTournament(type: TournamentType, defaults: Settings, particip
 }
 
 function seed(): DB {
-  const members: Member[] = NAMES.map((name, i) => ({
-    id: `m${i + 1}`,
-    name,
-    grade: GRADES[i],
-    ageGroup: AGES[i % AGES.length],
-    active: true,
-  }));
-  const participants = members.slice(0, 22).map((m) => m.id);
-  const t = newTournament('chungbaek', DEFAULT_SETTINGS, participants);
-  t.name = '12월 월례회';
-  t.teams.blue.captainId = 'm1';
-  t.teams.white.captainId = 'm5';
+  const t = newTournament('chungbaek', DEFAULT_SETTINGS, []);
   return {
     version: 1,
-    members,
+    members: [],
     tournaments: [t],
     currentId: t.id,
-    role: 'super',
+    role: 'member',
     perms: {
       officerSeesGrade: true,
       officerEditsGrade: false,
@@ -146,7 +127,13 @@ function seed(): DB {
   };
 }
 
-function load(): DB {
+function stripGrades(db: DB): DB {
+  const d = structuredClone(db);
+  d.members.forEach((m) => delete m.grade);
+  return d;
+}
+
+function loadLocal(): DB {
   try {
     const raw = localStorage.getItem(KEY);
     if (raw) {
@@ -159,53 +146,213 @@ function load(): DB {
   return seed();
 }
 
+const TOKEN_KEY = 'cheonbo-tennis-live:token';
+const ROLE_KEY = 'cheonbo-tennis-live:auth-role';
+const readLS = (k: string) => {
+  try {
+    return localStorage.getItem(k);
+  } catch {
+    return null;
+  }
+};
+const writeLS = (k: string, v: string | null) => {
+  try {
+    if (v === null) localStorage.removeItem(k);
+    else localStorage.setItem(k, v);
+  } catch {
+    /* ignore */
+  }
+};
+
+export type AuthRole = 'super' | 'officer' | null;
+export type SyncMode = 'connecting' | 'server' | 'local';
+
+export async function api<T = any>(path: string, opts: RequestInit = {}, token?: string | null): Promise<{ ok: boolean; status: number; data: T }> {
+  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  if (token) headers.authorization = `Bearer ${token}`;
+  const res = await fetch(path, { ...opts, headers: { ...headers, ...(opts.headers as Record<string, string>) } });
+  let data: any = null;
+  const ct = res.headers.get('content-type') || '';
+  if (ct.includes('application/json')) data = await res.json().catch(() => null);
+  return { ok: res.ok, status: res.status, data };
+}
+
 interface Ctx {
   db: DB;
   update: (fn: (draft: DB) => void) => void;
   reset: () => void;
   replace: (db: DB) => void;
+  auth: { role: AuthRole; token: string | null };
+  login: (token: string, role: Exclude<AuthRole, null>) => void;
+  logout: () => void;
+  sync: { mode: SyncMode; saving: boolean; error: string | null; updatedAt: number | null };
 }
 
 const StoreCtx = createContext<Ctx | null>(null);
 
 export function StoreProvider({ children }: { children: ReactNode }) {
-  const [db, setDb] = useState<DB>(load);
+  const [raw, setRaw] = useState<DB>(loadLocal);
+  const [token, setToken] = useState<string | null>(() => readLS(TOKEN_KEY));
+  const [authRole, setAuthRole] = useState<AuthRole>(() => (readLS(ROLE_KEY) as AuthRole) || null);
+  const [viewAs, setViewAs] = useState<Role | null>(null);
+  const [mode, setMode] = useState<SyncMode>('connecting');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
+  const rev = useRef(0);
+  const dirty = useRef(false);
+  const gradesLoaded = useRef(false);
+  const timer = useRef<number | undefined>(undefined);
+  const latest = useRef(raw);
+  latest.current = raw;
 
+  const effectiveRole: Role = !authRole ? 'member' : viewAs && !(authRole === 'officer' && viewAs === 'super') ? viewAs : authRole;
+  const db = useMemo(() => ({ ...raw, role: effectiveRole }), [raw, effectiveRole]);
+
+  // 로컬 캐시 (등급은 기기에 남기지 않음)
   useEffect(() => {
     try {
-      localStorage.setItem(KEY, JSON.stringify(db));
+      localStorage.setItem(KEY, JSON.stringify(stripGrades(raw)));
     } catch {
-      /* storage may be unavailable */
+      /* ignore */
     }
-  }, [db]);
+  }, [raw]);
 
-  // 다른 탭(예: 코트 옆 태블릿)과 동기화
-  useEffect(() => {
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === KEY && e.newValue) {
-        try {
-          setDb(JSON.parse(e.newValue));
-        } catch {
-          /* ignore */
+  const logout = useCallback(() => {
+    writeLS(TOKEN_KEY, null);
+    writeLS(ROLE_KEY, null);
+    setToken(null);
+    setAuthRole(null);
+    setViewAs(null);
+    gradesLoaded.current = false;
+    setRaw((d) => stripGrades(d));
+  }, []);
+
+  const pull = useCallback(
+    async (force = false) => {
+      try {
+        const r = await api<{ rev: number; data: DB | null; role: AuthRole; grades: Record<string, Grade> | null; updatedAt?: number }>('/api/state', {}, token);
+        if (r.status === 404 || !r.data) throw new Error('no-api');
+        if (!r.ok) {
+          setMode('local');
+          setError(r.data && (r.data as any).error ? (r.data as any).error : '서버에 연결할 수 없습니다.');
+          return;
         }
+        setMode('server');
+        setError(null);
+        if (token && !r.data.role) logout();
+        if (!r.data.data) {
+          // 서버가 비어 있음 → 관리자라면 현재 데이터로 초기화
+          if (token && r.data.role && rev.current === 0) {
+            dirty.current = true;
+            push();
+          }
+          return;
+        }
+        if (dirty.current && !force) return;
+        if (r.data.rev === rev.current && !force) return;
+        rev.current = r.data.rev;
+        setUpdatedAt(r.data.updatedAt ?? null);
+        const next = r.data.data;
+        next.version = 1;
+        if (r.data.grades) {
+          gradesLoaded.current = true;
+          next.members.forEach((m) => (m.grade = r.data.grades![m.id]));
+        } else gradesLoaded.current = false;
+        setRaw(next);
+      } catch {
+        setMode('local');
       }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [token],
+  );
+
+  const push = useCallback(async () => {
+    if (!token) {
+      dirty.current = false;
+      return;
+    }
+    setSaving(true);
+    const d = latest.current;
+    const grades: Record<string, Grade> = {};
+    d.members.forEach((m) => m.grade && (grades[m.id] = m.grade));
+    const body = { data: stripGrades(d), grades: gradesLoaded.current || Object.keys(grades).length ? grades : undefined };
+    try {
+      const r = await api<{ rev: number; updatedAt: number; error?: string }>('/api/state', { method: 'PUT', body: JSON.stringify(body) }, token);
+      if (r.status === 401) {
+        logout();
+        setError('로그인이 만료되었습니다. 다시 로그인해 주세요.');
+      } else if (!r.ok) setError(r.data?.error ?? '저장하지 못했습니다.');
+      else {
+        rev.current = r.data.rev;
+        setUpdatedAt(r.data.updatedAt);
+        setError(null);
+        if (body.grades) gradesLoaded.current = true;
+      }
+    } catch {
+      setError('네트워크 오류로 저장하지 못했습니다.');
+    } finally {
+      dirty.current = false;
+      setSaving(false);
+    }
+  }, [token, logout]);
+
+  // 최초 로드 + 실시간 동기화 (4초 간격)
+  useEffect(() => {
+    rev.current = 0;
+    pull(true);
+    const i = window.setInterval(() => {
+      if (document.visibilityState === 'visible') pull();
+    }, 4000);
+    const onVis = () => document.visibilityState === 'visible' && pull();
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      clearInterval(i);
+      document.removeEventListener('visibilitychange', onVis);
     };
-    window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
+  }, [pull]);
+
+  const commit = useCallback(
+    (next: DB) => {
+      setRaw(next);
+      latest.current = next;
+      if (mode === 'server' && token) {
+        dirty.current = true;
+        window.clearTimeout(timer.current);
+        timer.current = window.setTimeout(push, 450);
+      }
+    },
+    [mode, token, push],
+  );
+
+  const update = useCallback(
+    (fn: (draft: DB) => void) => {
+      const draft = structuredClone({ ...latest.current, role: effectiveRole });
+      fn(draft);
+      if (draft.role !== effectiveRole) setViewAs(draft.role);
+      draft.role = 'member';
+      commit(draft);
+    },
+    [commit, effectiveRole],
+  );
+
+  const login = useCallback((tok: string, role: Exclude<AuthRole, null>) => {
+    writeLS(TOKEN_KEY, tok);
+    writeLS(ROLE_KEY, role);
+    setToken(tok);
+    setAuthRole(role);
+    setViewAs(null);
   }, []);
 
-  const update = useCallback((fn: (draft: DB) => void) => {
-    setDb((prev) => {
-      const next = structuredClone(prev);
-      fn(next);
-      return next;
-    });
-  }, []);
+  const reset = useCallback(() => commit(seed()), [commit]);
+  const replace = useCallback((d: DB) => commit(d), [commit]);
 
-  const reset = useCallback(() => setDb(seed()), []);
-  const replace = useCallback((d: DB) => setDb(d), []);
-
-  return <StoreCtx.Provider value={{ db, update, reset, replace }}>{children}</StoreCtx.Provider>;
+  return (
+    <StoreCtx.Provider value={{ db, update, reset, replace, auth: { role: authRole, token }, login, logout, sync: { mode, saving, error, updatedAt } }}>
+      {children}
+    </StoreCtx.Provider>
+  );
 }
 
 export function useStore() {
@@ -253,4 +400,4 @@ export function groupLabel(t: Tournament, i: number) {
   return GROUP_NAME_PRESETS[t.naming][i] ?? `${i + 1}조`;
 }
 
-export const gradeValue = (g: Grade) => (g === 'A' ? 3 : g === 'B' ? 2 : 1);
+export const gradeValue = (g: Grade = 'B') => (g === 'A' ? 3 : g === 'B' ? 2 : 1);

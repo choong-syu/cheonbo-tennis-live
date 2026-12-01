@@ -2373,3 +2373,31 @@ h3 {
     background: #fff;
   }
 }
+
+/* ===== Auth / sync ===== */
+.auth-box { display: flex; align-items: center; gap: 6px; }
+.sync-badge { display: inline-flex; align-items: center; gap: 6px; font-size: 0.74rem; color: var(--muted); white-space: nowrap; }
+.sync-badge i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.sync-badge.ok i { background: var(--good); animation: pulse 2s infinite; }
+.sync-badge.warn { color: #ffc9b1; }
+.sync-badge.warn i { background: var(--clay); }
+.banner { margin: 10px 0 0; padding: 10px 14px; border-radius: 12px; font-size: 0.86rem; }
+.banner.warn { background: rgba(226, 119, 74, 0.12); border: 1px solid rgba(226, 119, 74, 0.35); color: #ffc9b1; }
+.modal-back { position: fixed; inset: 0; z-index: 100; background: rgba(3, 14, 10, 0.7); backdrop-filter: blur(6px); display: grid; place-items: center; padding: 20px; animation: page-in 0.25s; }
+.modal { position: relative; width: min(380px, 100%); display: grid; gap: 12px; padding: 26px 22px 22px; border-radius: 22px; background: #0f3326; border: 1px solid var(--line2); box-shadow: 0 30px 80px -20px rgba(0,0,0,.7); animation: card-in 0.4s cubic-bezier(0.2, 0.9, 0.2, 1.1); }
+.modal h3 { font-size: 1.25rem; }
+.modal p { margin: 0; line-height: 1.5; }
+.modal input { font-size: 1.3rem; letter-spacing: 0.3em; text-align: center; }
+.modal-ball { position: absolute; top: -18px; right: 22px; width: 36px; height: 36px; border-radius: 50%; background: radial-gradient(circle at 32% 30%, #f1ff9a, var(--ball) 45%, #9fbb12); animation: dribble 0.6s infinite cubic-bezier(0.5, 0, 0.5, 1) alternate; }
+.err { color: var(--bad) !important; font-size: 0.85rem; }
+.ok-text { color: var(--good); font-size: 0.88rem; font-weight: 700; }
+.warn-text { color: #ffc9b1; }
+textarea.bulk { width: 100%; font: inherit; color: inherit; background: rgba(0,0,0,.25); border: 1px solid var(--line); border-radius: 12px; padding: 12px; resize: vertical; font-variant-numeric: tabular-nums; }
+textarea.bulk:focus { outline: none; border-color: var(--ball); box-shadow: 0 0 0 3px rgba(212,242,58,.18); }
+.bulk-preview { margin-top: 10px; }
+.pin-rows { display: grid; gap: 10px; }
+.pin-rows .add-row { grid-template-columns: 1fr auto auto; }
+@media (max-width: 560px) {
+  .sync-badge { display: none; }
+  .pin-rows .add-row { grid-template-columns: 1fr; }
+}

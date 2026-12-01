@@ -21,6 +21,8 @@ export default function Grades() {
         균형 있는 팀 편성을 위한 내부 자료입니다. 내부 A등급이라고 해서 반드시 A조에 배정되지 않습니다.
       </PageTitle>
       <div className="confidential">🔒 CONFIDENTIAL · 화면 공유·캡처에 주의하세요</div>
+      {db.members.length === 0 && <p className="note">아직 회원이 없습니다. 회원 관리의 ‘명단 일괄 입력’으로 이름·연령대·등급을 한 번에 넣을 수 있습니다.</p>}
+      <p className="note">🔐 등급은 서버 DB에 별도로 저장되며, 최고관리자와 허가된 임원이 로그인했을 때만 전송됩니다. 일반 회원의 화면·데이터에는 포함되지 않습니다.</p>
       <Section title="등급 분포">
         <div className="dist">
           {(['A', 'B', 'C'] as Grade[]).map((g) => (
@@ -40,8 +42,9 @@ export default function Grades() {
             <div key={m.id} className={'grade-row' + (m.active ? '' : ' inactive')}>
               <b>{m.name}</b>
               <span className="muted small">{m.ageGroup}</span>
+              {!m.grade && <span className="small warn-text">미지정</span>}
               <Segmented<Grade>
-                value={m.grade}
+                value={m.grade as Grade}
                 disabled={!edit}
                 options={(['A', 'B', 'C'] as Grade[]).map((g) => ({ value: g, label: g }))}
                 onChange={(g) => update((d) => void (d.members.find((x) => x.id === m.id)!.grade = g))}

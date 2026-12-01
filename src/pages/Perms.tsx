@@ -1,4 +1,5 @@
-import { ROLE_META, useStore } from '../lib/store';
+import { useState } from 'react';
+import { api, ROLE_META, useStore } from '../lib/store';
 import type { Permissions, Role } from '../lib/types';
 import { Locked, PageTitle, Section, Toggle } from '../components/ui';
 
@@ -20,6 +21,7 @@ const PERM_LABEL: Record<keyof Permissions, string> = {
 
 export default function Perms() {
   const { db, update } = useStore();
+  const { auth } = useStore();
   const isSuper = db.role === 'super';
   return (
     <>
@@ -59,9 +61,10 @@ export default function Perms() {
           ))}
         </div>
       </Section>
-      <Section title="체험용 보기 권한" sub="역할을 바꿔 각 회원에게 화면이 어떻게 보이는지 확인하세요. 실제 서비스에서는 로그인 계정에 따라 자동 적용됩니다.">
+      {auth.role === 'super' && <PinAdmin token={auth.token} />}
+      <Section title="역할별 화면 미리보기" sub="관리자로 로그인한 상태에서 다른 역할의 화면을 확인하거나, 주장에게 기기를 건넬 때 사용합니다.">
         <div className="role-cards">
-          {(Object.keys(ROLE_META) as Role[]).map((r) => (
+          {(Object.keys(ROLE_META) as Role[]).filter((r) => auth.role === 'super' || (auth.role === 'officer' && r !== 'super')).map((r) => (
             <button key={r} className={'role-card' + (db.role === r ? ' on' : '')} onClick={() => update((d) => void (d.role = r))}>
               <b>{ROLE_META[r].label}</b>
             </button>
@@ -69,5 +72,40 @@ export default function Perms() {
         </div>
       </Section>
     </>
+  );
+}
+
+function PinAdmin({ token }: { token: string | null }) {
+  const [officer, setOfficer] = useState('');
+  const [sup, setSup] = useState('');
+  const [msg, setMsg] = useState('');
+  const run = async (action: string, pin?: string) => {
+    if (pin !== undefined && !/^\d{4,12}$/.test(pin)) return setMsg('PIN은 숫자 4~12자리입니다.');
+    const r = await api<{ ok?: boolean; error?: string }>('/api/auth', { method: 'POST', body: JSON.stringify({ action, pin }) }, token).catch(() => null);
+    setMsg(r?.ok ? '✓ 저장했습니다.' : r?.data?.error ?? '실패했습니다.');
+    setOfficer('');
+    setSup('');
+  };
+  return (
+    <Section title="관리자 PIN" sub="임원 PIN을 알려주면 임원이 로그인해 대회를 운영할 수 있습니다. 임원의 등급 열람·변경 범위는 위 권한 설정을 따릅니다.">
+      <div className="pin-rows">
+        <div className="add-row">
+          <input type="password" inputMode="numeric" placeholder="새 임원 PIN" value={officer} onChange={(e) => setOfficer(e.target.value.replace(/\D/g, ''))} />
+          <button className="btn small primary" onClick={() => run('setOfficerPin', officer)}>
+            임원 PIN 설정
+          </button>
+          <button className="btn small ghost" onClick={() => run('clearOfficerPin')}>
+            임원 PIN 해제
+          </button>
+        </div>
+        <div className="add-row">
+          <input type="password" inputMode="numeric" placeholder="새 최고관리자 PIN" value={sup} onChange={(e) => setSup(e.target.value.replace(/\D/g, ''))} />
+          <button className="btn small ghost" onClick={() => run('changeSuperPin', sup)}>
+            최고관리자 PIN 변경
+          </button>
+        </div>
+        {msg && <p className="small muted">{msg}</p>}
+      </div>
+    </Section>
   );
 }

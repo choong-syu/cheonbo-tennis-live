@@ -3,7 +3,7 @@ export type Grade = 'A' | 'B' | 'C';
 export interface Member {
   id: string;
   name: string;
-  grade: Grade; // 내부 실력 등급 (비공개)
+  grade?: Grade; // 내부 실력 등급 (비공개 · 서버에서 관리자에게만 전달)
   ageGroup: string;
   phone?: string;
   active: boolean;

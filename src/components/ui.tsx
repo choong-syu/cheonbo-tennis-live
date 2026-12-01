@@ -106,7 +106,7 @@ export function Player({ id, onClick, active, tone, hideGrade }: { id: string; o
   const inner = (
     <>
       {m?.name ?? '—'}
-      {show && m && <em className={'g g-' + m.grade}>{m.grade}</em>}
+      {show && m?.grade && <em className={'g g-' + m.grade}>{m.grade}</em>}
     </>
   );
   return onClick ? (
