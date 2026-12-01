@@ -1,4 +1,4 @@
-import { K, checkPin, fail, getAuth, hashPin, json, kv, roleOf, sign } from './_lib';
+import { K, checkPin, fail, getAuth, hashPin, json, kv, roleOf, sign } from './_lib.js';
 
 const valid = (pin: unknown): pin is string => typeof pin === 'string' && /^\d{4,12}$/.test(pin);
 

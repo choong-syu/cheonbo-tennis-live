@@ -1,4 +1,4 @@
-import { K, fail, json, kv, roleOf } from './_lib';
+import { K, fail, json, kv, roleOf } from './_lib.js';
 
 interface Stored {
   rev: number;
