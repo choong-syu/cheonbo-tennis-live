@@ -45,6 +45,45 @@ function useNow(ms = 1000) {
   return now;
 }
 
+/** 드래프트 지명 (여러 기기에서 동시에 눌러도 같은 차례가 두 번 처리되지 않도록 차례 번호 확인) */
+function applyPick(x: Tournament, id: string, expected?: number) {
+  const d = x.draft;
+  if (!d || d.done) return;
+  if (expected !== undefined && d.pick !== expected) return;
+  const taken = new Set([...x.teams.blue.memberIds, ...x.teams.white.memberIds, x.teams.blue.captainId, x.teams.white.captainId]);
+  if (taken.has(id) || !x.participantIds.includes(id)) return;
+  const side = d.order[d.pick];
+  x.teams[side].memberIds.push(id);
+  d.pick++;
+  const left = d.order.length - d.pick;
+  if (left <= 0) {
+    d.done = true;
+    d.deadline = null;
+  } else {
+    const mins = left <= 2 ? x.settings.draftFinal : x.settings.draftNormal;
+    d.deadline = Date.now() + mins * 60000;
+  }
+}
+
+/** 지명 시간 초과 시 자동 배정 — 운영진 기기에서 어느 화면에 있든 동작 */
+export function DraftAutoPick() {
+  const { db } = useStore();
+  const { t, updateT } = useCurrent();
+  const now = useNow();
+  const admin = canRun(db);
+  const draft = t?.type === 'chungbaek' ? t.draft : null;
+  useEffect(() => {
+    if (!t || !admin || !draft || draft.done || !draft.deadline || now <= draft.deadline + 1500) return;
+    const taken = new Set([...t.teams.blue.memberIds, ...t.teams.white.memberIds, t.teams.blue.captainId, t.teams.white.captainId]);
+    const pool = t.participantIds.filter((id) => !taken.has(id));
+    if (!pool.length) return;
+    const id = pool[Math.floor(Math.random() * pool.length)];
+    updateT((x) => applyPick(x, id, draft.pick));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [now]);
+  return null;
+}
+
 function ChungBaek({ t }: { t: Tournament }) {
   const { db } = useStore();
   const { updateT } = useCurrent();
@@ -58,30 +97,7 @@ function ChungBaek({ t }: { t: Tournament }) {
   const canPick = (side: 'blue' | 'white') => admin || db.role === `captain_${side}`;
   const remain = draft?.deadline ? Math.max(0, draft.deadline - now) : 0;
 
-  const pick = (id: string) =>
-    updateT((x) => {
-      const d = x.draft;
-      if (!d || d.done) return;
-      const side = d.order[d.pick];
-      x.teams[side].memberIds.push(id);
-      d.pick++;
-      const left = d.order.length - d.pick;
-      if (left <= 0) {
-        d.done = true;
-        d.deadline = null;
-      } else {
-        const mins = left <= 2 ? x.settings.draftFinal : x.settings.draftNormal;
-        d.deadline = Date.now() + mins * 60000;
-      }
-    });
-
-  // 시간 초과 → 자동 배정
-  useEffect(() => {
-    if (draft && !draft.done && draft.deadline && now > draft.deadline && pool.length) {
-      pick(pool[Math.floor(Math.random() * pool.length)]);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [now]);
+  const pick = (id: string) => updateT((x) => applyPick(x, id, draft?.pick));
 
   const startDraft = () => {
     if (!t.teams.blue.captainId || !t.teams.white.captainId) {

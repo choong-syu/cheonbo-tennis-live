@@ -7,7 +7,7 @@ import Home from './pages/Home';
 import Create from './pages/Create';
 import Live from './pages/Live';
 import Bracket from './pages/Bracket';
-import Teams from './pages/Teams';
+import Teams, { DraftAutoPick } from './pages/Teams';
 import Standings from './pages/Standings';
 import Records from './pages/Records';
 import Members from './pages/Members';
@@ -93,6 +93,7 @@ export default function App() {
         <div className="banner warn">⚠️ 서버(DB)에 연결되지 않아 이 기기에만 저장됩니다.{sync.error ? ` (${sync.error})` : ''}</div>
       )}
       {sync.mode === 'server' && sync.error && <div className="banner warn">⚠️ {sync.error}</div>}
+      <DraftAutoPick />
       <main className="main" key={route}>
         {page ? PAGES[page.path]() : <Home />}
       </main>

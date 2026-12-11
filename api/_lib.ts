@@ -5,6 +5,8 @@ import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypt
 interface KV {
   get<T>(k: string): Promise<T | null>;
   set(k: string, v: unknown): Promise<unknown>;
+  /** revKey 값이 expected 일 때만 두 키를 함께 저장 (원자적) */
+  cas(revKey: string, expected: number, newRev: number, key: string, value: unknown): Promise<boolean>;
 }
 
 const mem = new Map<string, unknown>();
@@ -16,7 +18,20 @@ const memKV: KV = {
     mem.set(k, structuredClone(v));
     return 'OK';
   },
+  async cas(revKey, expected, newRev, key, value) {
+    if (Number(mem.get(revKey) ?? 0) !== expected) return false;
+    mem.set(revKey, newRev);
+    mem.set(key, structuredClone(value));
+    return true;
+  },
 };
+
+const CAS_LUA = `
+local cur = redis.call('GET', KEYS[1])
+if (cur or '0') ~= ARGV[1] then return 0 end
+redis.call('SET', KEYS[1], ARGV[2])
+redis.call('SET', KEYS[2], ARGV[3])
+return 1`;
 
 let cached: KV | null = null;
 export function kv(): KV {
@@ -25,7 +40,12 @@ export function kv(): KV {
   const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
   if (url && token) {
     const r = new Redis({ url, token });
-    cached = { get: (k) => r.get(k), set: (k, v) => r.set(k, v) };
+    cached = {
+      get: (k) => r.get(k),
+      set: (k, v) => r.set(k, v),
+      cas: async (revKey, expected, newRev, key, value) =>
+        (await r.eval(CAS_LUA, [revKey, key], [String(expected), String(newRev), JSON.stringify(value)])) === 1,
+    };
   } else if (!process.env.VERCEL) {
     cached = memKV;
   } else {
@@ -41,6 +61,7 @@ export class DbMissing extends Error {
 
 export const K = {
   state: 'cbt:state',
+  rev: 'cbt:rev',
   grades: 'cbt:grades',
   auth: 'cbt:auth',
 };

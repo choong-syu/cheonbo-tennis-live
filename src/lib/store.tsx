@@ -200,7 +200,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const rev = useRef(0);
-  const dirty = useRef(false);
   const gradesLoaded = useRef(false);
   const timer = useRef<number | undefined>(undefined);
   const latest = useRef(raw);
@@ -228,8 +227,39 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setRaw((d) => stripGrades(d));
   }, []);
 
+  // ===== 동기화: 낙관적 반영 + 충돌 시 서버 최신본 위에 내 변경을 다시 적용 =====
+  const pending = useRef<((d: DB) => void)[]>([]);
+  const inflight = useRef(false);
+
+  const withGrades = (data: DB, grades: Record<string, Grade> | null) => {
+    const next = structuredClone(data);
+    next.version = 1;
+    next.role = 'member';
+    if (grades) next.members.forEach((m) => (m.grade = grades[m.id]));
+    return next;
+  };
+  const replay = (base: DB) => {
+    let d = structuredClone(base);
+    for (const fn of pending.current) {
+      const c = structuredClone(d);
+      try {
+        fn(c);
+        d = c;
+      } catch {
+        /* 더 이상 적용할 수 없는 변경은 건너뜀 */
+      }
+    }
+    d.role = 'member';
+    return d;
+  };
+  const show = (d: DB) => {
+    latest.current = d;
+    setRaw(d);
+  };
+
   const pull = useCallback(
     async (force = false) => {
+      if (inflight.current && !force) return;
       try {
         const r = await api<{ rev: number; data: DB | null; role: AuthRole; grades: Record<string, Grade> | null; updatedAt?: number }>('/api/state', {}, token);
         if (r.status === 404 || !r.data) throw new Error('no-api');
@@ -243,23 +273,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         if (token && !r.data.role) logout();
         if (!r.data.data) {
           // 서버가 비어 있음 → 관리자라면 현재 데이터로 초기화
-          if (token && r.data.role && rev.current === 0) {
-            dirty.current = true;
+          if (token && r.data.role && rev.current === 0 && !inflight.current) {
+            pending.current.push(() => {});
             push();
           }
           return;
         }
-        if (dirty.current && !force) return;
+        if (inflight.current) return;
         if (r.data.rev === rev.current && !force) return;
         rev.current = r.data.rev;
         setUpdatedAt(r.data.updatedAt ?? null);
-        const next = r.data.data;
-        next.version = 1;
-        if (r.data.grades) {
-          gradesLoaded.current = true;
-          next.members.forEach((m) => (m.grade = r.data.grades![m.id]));
-        } else gradesLoaded.current = false;
-        setRaw(next);
+        gradesLoaded.current = !!r.data.grades;
+        const base = withGrades(r.data.data, r.data.grades);
+        show(pending.current.length ? replay(base) : base);
       } catch {
         setMode('local');
       }
@@ -270,41 +296,61 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const push = useCallback(async () => {
     if (!token) {
-      dirty.current = false;
+      pending.current = [];
       return;
     }
+    if (inflight.current) return;
+    inflight.current = true;
     setSaving(true);
-    const d = latest.current;
-    const grades: Record<string, Grade> = {};
-    d.members.forEach((m) => m.grade && (grades[m.id] = m.grade));
-    const body = { data: stripGrades(d), grades: gradesLoaded.current || Object.keys(grades).length ? grades : undefined };
     try {
-      const r = await api<{ rev: number; updatedAt: number; error?: string }>('/api/state', { method: 'PUT', body: JSON.stringify(body) }, token);
-      if (r.status === 401) {
-        logout();
-        setError('로그인이 만료되었습니다. 다시 로그인해 주세요.');
-      } else if (!r.ok) setError(r.data?.error ?? '저장하지 못했습니다.');
-      else {
+      for (let attempt = 0; attempt < 5 && pending.current.length; attempt++) {
+        const sent = pending.current.length;
+        const d = latest.current;
+        const grades: Record<string, Grade> = {};
+        d.members.forEach((m) => m.grade && (grades[m.id] = m.grade));
+        const body = { data: stripGrades(d), grades: gradesLoaded.current || Object.keys(grades).length ? grades : undefined, baseRev: rev.current };
+        const r = await api<any>('/api/state', { method: 'PUT', body: JSON.stringify(body) }, token);
+        if (r.status === 401) {
+          logout();
+          setError('로그인이 만료되었습니다. 다시 로그인해 주세요.');
+          pending.current = [];
+          break;
+        }
+        if (r.status === 409 && r.data?.data) {
+          // 다른 기기가 먼저 저장함 → 최신본 위에 내 변경을 다시 적용 후 재전송
+          rev.current = r.data.rev;
+          gradesLoaded.current = !!r.data.grades;
+          show(replay(withGrades(r.data.data, r.data.grades)));
+          continue;
+        }
+        if (!r.ok) {
+          setError(r.data?.error ?? '저장하지 못했습니다.');
+          pending.current = [];
+          break;
+        }
         rev.current = r.data.rev;
         setUpdatedAt(r.data.updatedAt);
         setError(null);
         if (body.grades) gradesLoaded.current = true;
+        pending.current.splice(0, sent);
+        attempt = -1; // 전송 중 새 변경이 생기면 이어서 전송
       }
     } catch {
-      setError('네트워크 오류로 저장하지 못했습니다.');
+      setError('네트워크 오류로 저장하지 못했습니다. 잠시 후 다시 시도합니다.');
+      window.setTimeout(() => push(), 3000);
     } finally {
-      dirty.current = false;
+      inflight.current = false;
       setSaving(false);
     }
   }, [token, logout]);
 
-  // 최초 로드 + 실시간 동기화 (4초 간격)
+  // 최초 로드 + 실시간 동기화 (3초 간격)
   useEffect(() => {
     rev.current = 0;
     pull(true);
     const i = window.setInterval(() => {
       if (document.visibilityState === 'visible') pull();
-    }, 4000);
+    }, 3000);
     const onVis = () => document.visibilityState === 'visible' && pull();
     document.addEventListener('visibilitychange', onVis);
     return () => {
@@ -313,28 +359,28 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
   }, [pull]);
 
-  const commit = useCallback(
-    (next: DB) => {
-      setRaw(next);
-      latest.current = next;
-      if (mode === 'server' && token) {
-        dirty.current = true;
-        window.clearTimeout(timer.current);
-        timer.current = window.setTimeout(push, 450);
-      }
-    },
-    [mode, token, push],
-  );
-
   const update = useCallback(
     (fn: (draft: DB) => void) => {
       const draft = structuredClone({ ...latest.current, role: effectiveRole });
       fn(draft);
-      if (draft.role !== effectiveRole) setViewAs(draft.role);
+      if (draft.role !== effectiveRole) {
+        // 보기 권한 전환은 화면 설정일 뿐 데이터 변경이 아님
+        setViewAs(draft.role);
+        return;
+      }
       draft.role = 'member';
-      commit(draft);
+      if (mode === 'server' || mode === 'connecting') {
+        if (!token) return; // 일반 회원 기기는 읽기 전용
+        pending.current.push(fn);
+        show(draft);
+        window.clearTimeout(timer.current);
+        timer.current = window.setTimeout(push, 250);
+        return;
+      }
+      show(draft);
     },
-    [commit, effectiveRole],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [effectiveRole, mode, token, push],
   );
 
   const login = useCallback((tok: string, role: Exclude<AuthRole, null>) => {
@@ -345,8 +391,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setViewAs(null);
   }, []);
 
-  const reset = useCallback(() => commit(seed()), [commit]);
-  const replace = useCallback((d: DB) => commit(d), [commit]);
+  const reset = useCallback(() => {
+    const fresh = seed();
+    update((d) => void Object.assign(d, fresh, { role: d.role }));
+  }, [update]);
+  const replace = useCallback((nd: DB) => update((d) => void Object.assign(d, structuredClone(nd), { role: d.role })), [update]);
 
   return (
     <StoreCtx.Provider value={{ db, update, reset, replace, auth: { role: authRole, token }, login, logout, sync: { mode, saving, error, updatedAt } }}>

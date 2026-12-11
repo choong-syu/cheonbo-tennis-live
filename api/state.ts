@@ -36,11 +36,17 @@ export async function PUT(req: Request) {
   try {
     const role = await roleOf(req);
     if (!role) return json({ error: '관리자 로그인이 필요합니다.' }, 401);
-    const body = (await req.json()) as { data: Record<string, any>; grades?: Grades };
+    const body = (await req.json()) as { data: Record<string, any>; grades?: Grades; baseRev?: number };
     if (!body?.data || !Array.isArray(body.data.members)) return json({ error: '잘못된 데이터' }, 400);
 
     const cur = await kv().get<Stored>(K.state);
     const prevPerms = cur?.data?.perms ?? {};
+    // 낙관적 동시성 제어: 다른 기기가 먼저 저장했다면 최신본을 돌려주고 다시 적용하게 함
+    if (typeof body.baseRev === 'number' && cur && cur.rev !== body.baseRev) {
+      const seeGrades = role === 'super' || (role === 'officer' && prevPerms.officerSeesGrade);
+      const grades = seeGrades ? ((await kv().get<Grades>(K.grades)) ?? {}) : null;
+      return json({ error: 'conflict', rev: cur.rev, updatedAt: cur.updatedAt, data: cur.data, grades }, 409);
+    }
     if (role === 'officer' && prevPerms.officerRunsEvent === false) return json({ error: '대회 운영 권한이 없습니다.' }, 403);
 
     const data = structuredClone(body.data);
@@ -50,6 +56,17 @@ export async function PUT(req: Request) {
     // 권한 설정은 최고관리자만 변경
     if (role !== 'super' && cur) data.perms = prevPerms;
 
+    const curRev = cur?.rev ?? 0;
+    // 기존 데이터의 rev 키 보정 (최초 1회)
+    if (cur && (await kv().get<number>(K.rev)) === null) await kv().set(K.rev, curRev);
+    const next: Stored = { rev: curRev + 1, updatedAt: Date.now(), data };
+    const saved = await kv().cas(K.rev, curRev, next.rev, K.state, next);
+    if (!saved) {
+      const latest = await kv().get<Stored>(K.state);
+      const seeGrades = role === 'super' || (role === 'officer' && prevPerms.officerSeesGrade);
+      const g = seeGrades ? ((await kv().get<Grades>(K.grades)) ?? {}) : null;
+      return json({ error: 'conflict', rev: latest?.rev ?? 0, updatedAt: latest?.updatedAt, data: latest?.data ?? null, grades: g }, 409);
+    }
     const canEditGrades = role === 'super' || (role === 'officer' && prevPerms.officerEditsGrade);
     if (body.grades && canEditGrades) {
       const ids = new Set(data.members.map((m: any) => m.id));
@@ -58,8 +75,6 @@ export async function PUT(req: Request) {
       await kv().set(K.grades, clean);
     }
 
-    const next: Stored = { rev: (cur?.rev ?? 0) + 1, updatedAt: Date.now(), data };
-    await kv().set(K.state, next);
     return json({ rev: next.rev, updatedAt: next.updatedAt });
   } catch (e) {
     return fail(e);
