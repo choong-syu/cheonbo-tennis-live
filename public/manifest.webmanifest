@@ -1,0 +1,23 @@
+{
+  "name": "천보회 TENNIS LIVE",
+  "short_name": "천보회 테니스",
+  "lang": "ko",
+  "background_color": "#07201a",
+  "theme_color": "#0b2a1f",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "start_url": "/",
+  "display": "standalone",
+  "id": "/"
+}

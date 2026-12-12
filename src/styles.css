@@ -2743,3 +2743,49 @@ body.tablet-mode { background: #051a14; }
 .tbc .tbc-state { font-size: min(1.45em, 7cqi); }
 .tbc .tbc-main { font-size: min(1.35em, 6.5cqi); }
 .tbc .tbc-sub { font-size: min(1.1em, 5.5cqi); }
+
+/* ===== 태블릿 모드 보완 ===== */
+body.tablet-mode { overflow: hidden; }
+.tablet { height: 100vh; height: 100dvh; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.tb-tools { align-items: center; }
+.tb-size { display: inline-flex; align-items: center; gap: 2px; padding: 4px; border-radius: 16px; border: 1.5px solid rgba(255,255,255,.22); background: rgba(255,255,255,.06); }
+.tb-size button { width: calc(48px * var(--ts)); height: calc(48px * var(--ts)); border-radius: 12px; border: 0; background: rgba(255,255,255,.1); display: grid; place-items: center; font-weight: 900; }
+.tb-size button:disabled { opacity: .3; }
+.tb-size .a-small { font-size: .9em; }
+.tb-size .a-big { font-size: 1.45em; }
+.tb-size-label { font-size: .85em; font-weight: 800; color: #cfe0d4; padding: 0 6px; }
+.tb-tool { height: calc(56px * var(--ts)); padding: 0 calc(16px * var(--ts)); border-radius: 14px; border: 1.5px solid rgba(255,255,255,.22); background: rgba(255,255,255,.06); font-size: .95em; font-weight: 800; white-space: nowrap; }
+.tb-fs-tip { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 16px; background: rgba(212,242,58,.12); border: 1.5px solid rgba(212,242,58,.45); font-weight: 800; }
+.tb-fs-tip span { flex: 1; }
+.tb-fs-tip button { min-height: calc(48px * var(--ts)); padding: 0 18px; border-radius: 12px; border: 0; background: var(--ball); color: #132905; font-weight: 900; }
+.tb-fs-tip button.x { background: transparent; color: #cfe0d4; padding: 0 8px; }
+/* 팀 점수 색을 차분하게 */
+.tb-team-side.blue { background: linear-gradient(135deg, #1d4a9e, #2a5fc4); border-color: #5b8ff0; }
+.tb-team-side.white { background: linear-gradient(135deg, #e6e7e0, #f7f7f2); border-color: #ffffff; }
+.tb-team-mid small { font-size: 1.05em; }
+/* 경기 전 명단 */
+.tb-pre { flex: 1; display: flex; flex-direction: column; gap: calc(14px * var(--ts)); }
+.tb-pre-status { display: flex; align-items: center; justify-content: center; gap: 14px; flex-wrap: wrap; padding: calc(14px * var(--ts)); border-radius: 18px; background: rgba(255,255,255,.05); border: 1.5px dashed rgba(255,255,255,.2); text-align: center; }
+.tb-pre-status b { font-size: 1.6em; }
+.tb-pre-status small { font-size: 1.1em; color: #cfe0d4; }
+.tb-pre-subs { display: inline-flex; gap: 8px; }
+.tb-pre-subs em { font-style: normal; font-weight: 800; font-size: 1.05em; padding: 6px 14px; border-radius: 999px; background: rgba(0,0,0,.3); color: #cfe0d4; }
+.tb-pre-subs em.ok { background: rgba(74,222,128,.18); color: var(--good); }
+.tb-roster { flex: 1; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: calc(12px * var(--ts)); align-content: start; }
+.tb-roster-team { padding: calc(16px * var(--ts)); border-radius: 22px; background: rgba(255,255,255,.06); border: 2px solid rgba(255,255,255,.16); }
+.tb-roster-team.blue { background: linear-gradient(170deg, rgba(42,95,196,.55), rgba(42,95,196,.2)); border-color: #5b8ff0; }
+.tb-roster-team.white { background: linear-gradient(170deg, rgba(247,247,242,.95), rgba(230,231,224,.85)); border-color: #fff; color: #10241a; }
+.tb-roster-team.wide { grid-column: 1 / -1; }
+.tb-roster-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 12px; }
+.tb-roster-head b { font-size: 1.8em; font-weight: 900; }
+.tb-roster-head span { font-size: 1.2em; font-weight: 800; opacity: .8; }
+.tb-roster-names { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(130px * var(--ts)), 1fr)); gap: 8px; }
+.tb-roster-names span { font-size: 1.45em; font-weight: 800; padding: 8px 12px; border-radius: 12px; background: rgba(0,0,0,.2); text-align: center; white-space: nowrap; }
+.tb-roster-team.white .tb-roster-names span { background: rgba(16,36,26,.08); }
+.tb-roster-names .cap { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; gap: 10px; background: rgba(212,242,58,.22); }
+.tb-roster-names .cap em { font-style: normal; font-size: .65em; padding: 3px 10px; border-radius: 8px; background: var(--ball); color: #132905; }
+.tb-roster-empty { font-size: 1.2em; opacity: .7; margin: 8px 0; }
+@media (max-width: 900px) { .tb-tool { padding: 0 10px; } .tb-size-label { display: none; } }
+.tb-roster-names { grid-template-columns: repeat(auto-fill, minmax(calc(112px * var(--ts)), 1fr)); gap: 6px; }
+.tb-roster-names span { font-size: 1.3em; padding: 6px 10px; }
+.tb-roster-head { margin-bottom: 8px; }
