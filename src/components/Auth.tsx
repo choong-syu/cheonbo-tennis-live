@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { api, ROLE_META, useStore } from '../lib/store';
+import { api, isCaptainRole, ROLE_META, useStore } from '../lib/store';
 import type { Role } from '../lib/types';
 
 export function SyncBadge() {
@@ -23,10 +23,19 @@ export function AuthControl() {
     return (
       <>
         <button className="btn tiny primary" onClick={() => setOpen(true)} disabled={sync.mode === 'local'} title={sync.mode === 'local' ? '서버 연결 시 사용할 수 있습니다' : ''}>
-          🔑 관리자
+          🔑 로그인
         </button>
         {open && <LoginModal onClose={() => setOpen(false)} />}
       </>
+    );
+  if (isCaptainRole(auth.role))
+    return (
+      <div className="auth-box">
+        <span className={'captain-chip ' + (auth.role === 'captain_blue' ? 'blue' : 'white')}>{ROLE_META[auth.role as Role].label}</span>
+        <button className="btn tiny ghost" onClick={logout}>
+          로그아웃
+        </button>
+      </div>
     );
   const roles: Role[] = auth.role === 'super' ? ['super', 'officer', 'captain_blue', 'captain_white', 'member'] : ['officer', 'captain_blue', 'captain_white', 'member'];
   return (
@@ -71,7 +80,7 @@ function LoginModal({ onClose }: { onClose: () => void }) {
     if (!/^\d{4,12}$/.test(pin)) return setErr('PIN은 숫자 4~12자리입니다.');
     if (hasPin === false && pin !== pin2) return setErr('두 PIN이 서로 다릅니다.');
     setBusy(true);
-    const r = await api<{ token: string; role: 'super' | 'officer'; error?: string }>('/api/auth', {
+    const r = await api<{ token: string; role: 'super' | 'officer' | 'captain_blue' | 'captain_white'; error?: string }>('/api/auth', {
       method: 'POST',
       body: JSON.stringify({ action: hasPin ? 'login' : 'setup', pin }),
     }).catch(() => null);
@@ -86,11 +95,11 @@ function LoginModal({ onClose }: { onClose: () => void }) {
     <div className="modal-back" onClick={onClose}>
       <form className="modal" onClick={(e) => e.stopPropagation()} onSubmit={submit}>
         <div className="modal-ball" />
-        <h3>{hasPin === false ? '최고관리자 PIN 설정' : '관리자 로그인'}</h3>
+        <h3>{hasPin === false ? '최고관리자 PIN 설정' : '운영진·주장 로그인'}</h3>
         <p className="muted small">
           {hasPin === false
             ? '처음 사용합니다. 최고관리자만 아는 숫자 PIN(4~12자리)을 정해 주세요. 이 PIN으로 비공개 등급을 열람·관리합니다.'
-            : '최고관리자 또는 임원 PIN을 입력하세요. 일반 회원은 로그인 없이 대진·점수·순위를 볼 수 있습니다.'}
+            : '운영진 또는 청·백팀 주장 PIN을 입력하세요. 일반 회원은 로그인 없이 대진·점수·순위를 볼 수 있습니다.'}
         </p>
         <input type="password" inputMode="numeric" autoComplete="current-password" placeholder="PIN" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))} autoFocus />
         {hasPin === false && (

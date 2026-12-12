@@ -1,4 +1,4 @@
-import { GROUP_NAME_PRESETS, TYPE_META, canRun, groupLabel, newTournament, uid, useCurrent, useStore } from '../lib/store';
+import { GROUP_NAME_PRESETS, TYPE_META, canRun, canSeeGrade, groupLabel, newTournament, uid, useCurrent, useStore } from '../lib/store';
 import type { GroupFormat, GroupNaming, TournamentType } from '../lib/types';
 import type { ReactNode } from 'react';
 import { Locked, PageTitle, Section, Segmented, Stepper } from '../components/ui';
@@ -217,9 +217,11 @@ export default function Create() {
                 ))}
               </div>
             )}
+            {canSeeGrade(db) && (
             <p className="note">
               💡 실력 등급과 참가 조가 같게 인식되지 않도록 조 명칭을 바꿀 수 있습니다. 다만 실력별 리그를 운영하면 상대적 수준을 추측하는 것까지 완전히 막을 수는 없습니다.
             </p>
+            )}
             <div className="setup-row col">
               <span className="setup-label">조별 경기 방식</span>
               <div className="format-list">
@@ -280,7 +282,7 @@ export default function Create() {
               onChange={(v) => updateT((x) => void (x.knockoutUnit = v))}
             />
           </div>
-          <p className="note">파트너 순환 리그 후 본선은 진출자끼리 실력 균형 파트너로 자동 구성됩니다.</p>
+          <p className="note">파트너 순환 리그 후 본선은 진출자끼리 랜덤 파트너로 자동 구성됩니다.</p>
         </Section>
       )}
 
@@ -337,9 +339,11 @@ export default function Create() {
               <Stepper value={s.drawAt} min={2} max={s.winGames - 1} disabled={!editable} onChange={(v) => updateT((x) => void (x.settings.drawAt = v))} />
             </div>
           </Row>
+          {canSeeGrade(db) && (
           <Row label="실력 등급 공개">
             <span className="lock-badge">🔒 비공개 (권한 관리에서 열람자 지정)</span>
           </Row>
+          )}
         </div>
         <div className="capacity">
           <div>

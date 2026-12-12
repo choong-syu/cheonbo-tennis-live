@@ -2444,3 +2444,17 @@ body:has(.modal-back) { overflow: hidden; }
   .auth-box .role-select select { max-width: 118px; text-overflow: ellipsis; }
   .auth-box .btn { padding: 4px 8px; }
 }
+
+.captain-chip { font-size: .78rem; font-weight: 800; padding: 6px 10px; border-radius: 999px; white-space: nowrap; }
+.captain-chip.blue { background: var(--blue-bg); border: 1px solid rgba(77,141,255,.5); color: #cfe0ff; }
+.captain-chip.white { background: var(--white-bg); border: 1px solid rgba(243,241,232,.45); }
+
+.pin-list { display: grid; gap: 8px; }
+.pin-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px; background: rgba(0,0,0,.18); flex-wrap: wrap; }
+.pin-info { display: flex; flex-direction: column; gap: 2px; }
+.pin-info b { display: inline-flex; gap: 8px; align-items: center; }
+.pin-state { font-size: .7rem; padding: 2px 8px; border-radius: 999px; background: rgba(255,255,255,.08); color: var(--muted); font-weight: 700; }
+.pin-state.on { background: rgba(74,222,128,.15); color: var(--good); }
+.pin-actions { display: flex; gap: 6px; align-items: center; }
+.pin-actions input { width: 150px; min-height: 38px; }
+@media (max-width: 560px) { .pin-actions { width: 100%; } .pin-actions input { flex: 1; width: auto; } }

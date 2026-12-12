@@ -66,12 +66,17 @@ export const K = {
   auth: 'cbt:auth',
 };
 
-export type Role = 'super' | 'officer';
+export type Role = 'super' | 'officer' | 'captain_blue' | 'captain_white';
+export const ROLES: Role[] = ['super', 'officer', 'captain_blue', 'captain_white'];
+export const isAdmin = (r: Role | null): r is 'super' | 'officer' => r === 'super' || r === 'officer';
 export interface Auth {
   secret: string;
   superHash?: string;
   officerHash?: string;
+  captain_blueHash?: string;
+  captain_whiteHash?: string;
 }
+export const hashKey = (r: Role) => (r === 'super' ? 'superHash' : r === 'officer' ? 'officerHash' : `${r}Hash`) as keyof Auth;
 
 export async function getAuth(): Promise<Auth> {
   let a = await kv().get<Auth>(K.auth);
@@ -113,7 +118,7 @@ export async function roleOf(req: Request): Promise<Role | null> {
   try {
     const p = JSON.parse(Buffer.from(body, 'base64url').toString());
     if (p.exp < Date.now()) return null;
-    return p.role === 'super' || p.role === 'officer' ? p.role : null;
+    return ROLES.includes(p.role) ? p.role : null;
   } catch {
     return null;
   }
@@ -131,3 +136,30 @@ export function fail(e: unknown) {
   console.error(e);
   return json({ error: '서버 오류가 발생했습니다.' }, 500);
 }
+
+export interface Stored {
+  rev: number;
+  updatedAt: number;
+  data: Record<string, any>;
+}
+
+/** 원자적 저장: 다른 기기가 먼저 저장했다면 false */
+export async function saveState(curRev: number, data: Record<string, any>, hadState: boolean): Promise<Stored | null> {
+  if (hadState && (await kv().get<number>(K.rev)) === null) await kv().set(K.rev, curRev);
+  const next: Stored = { rev: curRev + 1, updatedAt: Date.now(), data };
+  return (await kv().cas(K.rev, curRev, next.rev, K.state, next)) ? next : null;
+}
+
+/** 역할별로 볼 수 있는 데이터 (주장은 자기 팀 비밀 대진만, 회원은 공개된 대진만) */
+export function viewFor(role: Role | null, data: Record<string, any>) {
+  if (isAdmin(role)) return data;
+  const d = structuredClone(data);
+  const mySide = role === 'captain_blue' ? 'blue' : role === 'captain_white' ? 'white' : null;
+  for (const t of d.tournaments ?? []) {
+    const revealed = new Set((t.matches ?? []).filter((m: any) => m.stage === 'team').map((m: any) => m.round));
+    t.lineups = (t.lineups ?? []).filter((l: any) => revealed.has(l.round) || (mySide && l.side === mySide));
+  }
+  return d;
+}
+
+export const rid = () => randomBytes(6).toString('hex');

@@ -1,5 +1,5 @@
 import type { Group, Match, Tournament } from './types';
-import { uid } from './store';
+import { uid } from './uid';
 
 type GradeFn = (id: string) => number;
 

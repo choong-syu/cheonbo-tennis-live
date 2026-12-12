@@ -5,8 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
-    "preview": "vite preview"
+    "build": "node scripts/sync-api.mjs && tsc -b && vite build",
+    "preview": "vite preview",
+    "sync-api": "node scripts/sync-api.mjs"
   },
   "dependencies": {
     "@upstash/redis": "^1.41.1",

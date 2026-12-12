@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { canRun, canSeeGrade, gradeValue, groupLabel, useCurrent, useStore } from '../lib/store';
-import { Empty, PageTitle, Player, Section, Segmented } from '../components/ui';
+import { canRun, canSeeGrade, gradeValue, groupLabel, isCaptainRole, useCurrent, useStore } from '../lib/store';
+import { Empty, PageTitle, Player, Section } from '../components/ui';
 import { DropZone, Draggable, type DragItem } from '../lib/dnd';
 import { makeFixedPairs } from '../lib/schedule';
 import type { Tournament } from '../lib/types';
@@ -15,7 +15,7 @@ export default function Teams() {
       <PageTitle kicker="팀·조 편성" title={t.type === 'chungbaek' ? '청백 선수 배정' : isGroup ? '조 편성' : '참가자 편성'}>
         {t.type === 'chungbaek'
           ? '주장이 번갈아 선수를 지명합니다. 지명 시간이 지나면 자동 배정됩니다.'
-          : '내부 실력 등급은 균형 편성에만 쓰이고, 일반 회원에게는 공개되지 않습니다.'}
+          : '랜덤 편성 버튼으로 조와 짝을 자동으로 나눌 수 있고, 끌어서 직접 바꿀 수도 있습니다.'}
       </PageTitle>
       {t.type === 'chungbaek' && <ChungBaek t={t} />}
       {isGroup && <Groups t={t} />}
@@ -85,10 +85,11 @@ export function DraftAutoPick() {
 }
 
 function ChungBaek({ t }: { t: Tournament }) {
-  const { db } = useStore();
+  const { db, auth, call, online } = useStore();
   const { updateT } = useCurrent();
   const now = useNow();
   const admin = canRun(db);
+  const asCaptain = isCaptainRole(auth.role);
   const caps = [t.teams.blue.captainId, t.teams.white.captainId];
   const assigned = new Set([...t.teams.blue.memberIds, ...t.teams.white.memberIds, ...caps.filter(Boolean)] as string[]);
   const pool = t.participantIds.filter((id) => !assigned.has(id));
@@ -96,8 +97,20 @@ function ChungBaek({ t }: { t: Tournament }) {
   const turn = draft && !draft.done ? draft.order[draft.pick] : null;
   const canPick = (side: 'blue' | 'white') => admin || db.role === `captain_${side}`;
   const remain = draft?.deadline ? Math.max(0, draft.deadline - now) : 0;
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
 
-  const pick = (id: string) => updateT((x) => applyPick(x, id, draft?.pick));
+  const pick = async (id: string) => {
+    if (asCaptain) {
+      // 주장 기기: 서버에서 차례·선수 확인 후 지명
+      setBusy(true);
+      const r = await call('/api/captain', { action: 'pick', id, expected: draft?.pick });
+      setBusy(false);
+      setMsg(r.ok ? '' : r.data?.error ?? '지명하지 못했습니다.');
+      return;
+    }
+    updateT((x) => applyPick(x, id, draft?.pick));
+  };
 
   const startDraft = () => {
     if (!t.teams.blue.captainId || !t.teams.white.captainId) {
@@ -109,7 +122,7 @@ function ChungBaek({ t }: { t: Tournament }) {
       x.teams.white.memberIds = [];
       const capSet = new Set([x.teams.blue.captainId, x.teams.white.captainId]);
       const n = x.participantIds.filter((id) => !capSet.has(id)).length;
-      // 1-2-2-2… 스네이크 대신 교대 지명 (청 먼저)
+      // 교대 지명 (청 먼저)
       const order = Array.from({ length: n }, (_, i) => (i % 2 === 0 ? 'blue' : 'white') as 'blue' | 'white');
       x.draft = { order, pick: 0, deadline: Date.now() + x.settings.draftNormal * 60000, done: n === 0 };
       x.matches = x.matches.filter((m) => m.stage !== 'team');
@@ -117,65 +130,50 @@ function ChungBaek({ t }: { t: Tournament }) {
     });
   };
 
-  // 무작위 배정 (등급 사용 안 함 — 임원도 사용 가능)
-  const shuffle = <T,>(a: T[]) => {
-    const r = [...a];
-    for (let i = r.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [r[i], r[j]] = [r[j], r[i]];
-    }
-    return r;
-  };
   const randomPickNow = () => {
     if (!draft || draft.done || !pool.length) return;
-    const id = pool[Math.floor(Math.random() * pool.length)];
-    updateT((x) => applyPick(x, id, draft.pick));
+    pick(pool[Math.floor(Math.random() * pool.length)]);
   };
-  const randomAll = () => {
-    if (turn) {
-      if (!confirm(`남은 ${pool.length}명을 드래프트 순서대로 무작위 지명할까요?`)) return;
-      const order = shuffle(pool);
-      updateT((x) => {
-        for (const id of order) applyPick(x, id);
-      });
-      return;
+
+  /** 🎲 랜덤 배정 — 서버가 비공개 정보를 이용해 고르게 나눔 (기기에는 결과만 전달) */
+  const randomAssign = async () => {
+    if ((assignedCount || turn) && !confirm('현재 배정을 지우고 청·백팀을 랜덤으로 다시 나눌까요? (주장 지정은 유지)')) return;
+    const capSet = new Set([t.teams.blue.captainId, t.teams.white.captainId]);
+    const ids = t.participantIds.filter((id) => !capSet.has(id));
+    let blue: string[] | null = null;
+    let white: string[] | null = null;
+    if (online) {
+      setBusy(true);
+      const r = await call<{ blue: string[]; white: string[] }>('/api/balance', { op: 'teams', ids, captains: [t.teams.blue.captainId, t.teams.white.captainId] }, false);
+      setBusy(false);
+      if (!r.ok) return setMsg(r.data?.error ?? '배정하지 못했습니다.');
+      ({ blue, white } = r.data);
+    } else {
+      const g = (id: string) => gradeValue(db.members.find((m) => m.id === id)?.grade);
+      const rest = [...ids].sort((a, b) => g(b) - g(a) || Math.random() - 0.5);
+      blue = [];
+      white = [];
+      let sb = 0;
+      let sw = 0;
+      for (const id of rest) {
+        if (blue.length < white.length || (blue.length === white.length && sb <= sw)) {
+          blue.push(id);
+          sb += g(id);
+        } else {
+          white.push(id);
+          sw += g(id);
+        }
+      }
     }
-    if (assignedCount && !confirm('현재 배정을 지우고 청·백팀을 무작위로 다시 나눌까요? (주장 지정은 유지)')) return;
+    setMsg('');
     updateT((x) => {
-      const capSet = new Set([x.teams.blue.captainId, x.teams.white.captainId]);
-      const rest = shuffle(x.participantIds.filter((id) => !capSet.has(id)));
-      // 주장 포함 인원이 같아지도록 교대로 배정 (홀수면 한 명 차이)
-      x.teams.blue.memberIds = [];
-      x.teams.white.memberIds = [];
-      const first = Math.random() < 0.5 ? 'blue' : 'white';
-      rest.forEach((id, i) => x.teams[i % 2 === 0 ? first : first === 'blue' ? 'white' : 'blue'].memberIds.push(id));
+      x.teams.blue.memberIds = blue!;
+      x.teams.white.memberIds = white!;
       x.draft = { order: [], pick: 0, deadline: null, done: true };
       x.lineups = [];
       x.matches = x.matches.filter((m) => m.stage !== 'team');
     });
   };
-
-  const autoBalance = () =>
-    updateT((x, d) => {
-      const g = (id: string) => gradeValue(d.members.find((m) => m.id === id)?.grade ?? 'B');
-      const capSet = new Set([x.teams.blue.captainId, x.teams.white.captainId]);
-      const rest = x.participantIds.filter((id) => !capSet.has(id)).sort((a, b) => g(b) - g(a) || Math.random() - 0.5);
-      x.teams.blue.memberIds = [];
-      x.teams.white.memberIds = [];
-      let sb = x.teams.blue.captainId ? g(x.teams.blue.captainId) : 0;
-      let sw = x.teams.white.captainId ? g(x.teams.white.captainId) : 0;
-      for (const id of rest) {
-        const toBlue = x.teams.blue.memberIds.length < x.teams.white.memberIds.length || (x.teams.blue.memberIds.length === x.teams.white.memberIds.length && sb <= sw);
-        if (toBlue) {
-          x.teams.blue.memberIds.push(id);
-          sb += g(id);
-        } else {
-          x.teams.white.memberIds.push(id);
-          sw += g(id);
-        }
-      }
-      x.draft = { order: [], pick: 0, deadline: null, done: true };
-    });
 
   const hasTeamResults = t.matches.some((m) => m.stage === 'team' && m.status !== 'scheduled');
   const assignedCount = t.teams.blue.memberIds.length + t.teams.white.memberIds.length;
@@ -229,13 +227,8 @@ function ChungBaek({ t }: { t: Tournament }) {
               <button className="btn small primary" onClick={startDraft}>
                 {draft ? '드래프트 다시 시작' : '드래프트 시작'}
               </button>
-              {canSeeGrade(db) && (
-                <button className="btn small ghost" onClick={autoBalance} title="비공개 등급으로 균형 배정">
-                  ⚖️ 자동 균형 배정
-                </button>
-              )}
-              <button className="btn small ghost" onClick={randomAll} disabled={!!turn && !pool.length} title="등급과 무관하게 무작위로 배정">
-                🎲 {turn ? '남은 선수 무작위 배정' : '무작위 배정'}
+              <button className="btn small ghost" onClick={randomAssign} disabled={busy}>
+                🎲 랜덤 배정
               </button>
               <button className="btn small danger" onClick={clearAll} disabled={!assignedCount && !draft}>
                 ↺ 배정 전체 취소
@@ -257,8 +250,8 @@ function ChungBaek({ t }: { t: Tournament }) {
               {mm}:{ss}
             </div>
             {canPick(turn) && pool.length > 0 && (
-              <button className="btn small ball turn-random" onClick={randomPickNow}>
-                🎲 이번 차례 무작위 지명
+              <button className="btn small ball turn-random" onClick={randomPickNow} disabled={busy}>
+                🎲 이번 차례 랜덤 지명
               </button>
             )}
           </div>
@@ -268,6 +261,8 @@ function ChungBaek({ t }: { t: Tournament }) {
           <p className="muted">드래프트를 시작하면 청팀부터 교대로 선수를 지명합니다.</p>
         )}
 
+        {msg && <div className="warn-box">{msg}</div>}
+        {asCaptain && turn && !canPick(turn) && <p className="muted small">상대 팀 주장이 지명 중입니다. 내 차례가 되면 선수를 눌러 지명하세요.</p>}
         <DropZone id="cb-pool" className="pool drop-area" accept={(it) => canDropCB(it, 'pool')} onDrop={(it) => dropCB(it, 'pool')}>
           <span className="kicker-sm">미배정 선수 {pool.length}명 {(admin || (turn && canPick(turn))) && <em className="dnd-hint">· 끌어서 팀으로 옮기기 (휴대폰은 길게 누른 뒤)</em>}</span>
           <div className="chips">
@@ -318,35 +313,48 @@ function ChungBaek({ t }: { t: Tournament }) {
 }
 
 function Groups({ t }: { t: Tournament }) {
-  const { db } = useStore();
+  const { db, call, online } = useStore();
   const { updateT } = useCurrent();
   const admin = canRun(db);
   const [sel, setSel] = useState<string | null>(null);
-  const [mode, setMode] = useState<'balanced' | 'tiered' | 'random'>('balanced');
+  const [busy, setBusy] = useState(false);
   const inGroups = new Set(t.groups.flatMap((g) => g.memberIds));
   const loose = t.participantIds.filter((id) => !inGroups.has(id));
 
-  const auto = () =>
-    updateT((x, d) => {
-      const g = (id: string) => gradeValue(d.members.find((m) => m.id === id)?.grade ?? 'B');
-      const n = x.groups.length || 2;
-      const ids = [...x.participantIds].sort(() => Math.random() - 0.5);
-      x.groups.forEach((gr) => (gr.memberIds = []));
-      if (mode === 'random') ids.forEach((id, i) => x.groups[i % n].memberIds.push(id));
-      else if (mode === 'balanced') {
-        ids.sort((a, b) => g(b) - g(a));
-        ids.forEach((id, i) => {
-          const r = Math.floor(i / n);
-          const k = r % 2 === 0 ? i % n : n - 1 - (i % n);
-          x.groups[k].memberIds.push(id);
-        });
-      } else {
-        ids.sort((a, b) => g(b) - g(a));
-        const size = Math.ceil(ids.length / n);
-        ids.forEach((id, i) => x.groups[Math.min(n - 1, Math.floor(i / size))].memberIds.push(id));
-      }
+  const applyGroups = (lists: string[][]) =>
+    updateT((x) => {
+      x.groups.forEach((gr, i) => (gr.memberIds = (lists[i] ?? []).filter((id) => x.participantIds.includes(id))));
       x.matches = [];
     });
+
+  /** 🎲 랜덤 편성 — 서버가 고르게 나눔 (기기에는 결과만 전달) */
+  const randomGroups = async () => {
+    const n = t.groups.length || 2;
+    if (online) {
+      setBusy(true);
+      const r = await call<{ groups: string[][] }>('/api/balance', { op: 'groups', ids: t.participantIds, n }, false);
+      setBusy(false);
+      if (r.ok) applyGroups(r.data.groups);
+      else alert(r.data?.error ?? '편성하지 못했습니다.');
+      return;
+    }
+    const g = (id: string) => gradeValue(db.members.find((m) => m.id === id)?.grade);
+    const ids = [...t.participantIds].sort(() => Math.random() - 0.5).sort((a, b) => g(b) - g(a));
+    const lists: string[][] = Array.from({ length: n }, () => []);
+    ids.forEach((id, i) => lists[Math.floor(i / n) % 2 === 0 ? i % n : n - 1 - (i % n)].push(id));
+    applyGroups(lists);
+  };
+
+  /** 수준별 편성 (최고관리자 전용) */
+  const tiered = () => {
+    const n = t.groups.length || 2;
+    const g = (id: string) => gradeValue(db.members.find((m) => m.id === id)?.grade);
+    const ids = [...t.participantIds].sort(() => Math.random() - 0.5).sort((a, b) => g(b) - g(a));
+    const size = Math.ceil(ids.length / n);
+    const lists: string[][] = Array.from({ length: n }, () => []);
+    ids.forEach((id, i) => lists[Math.min(n - 1, Math.floor(i / size))].push(id));
+    applyGroups(lists);
+  };
 
   const moveTo = (gid: string, who: string | null = sel) => {
     if (!who) return;
@@ -375,18 +383,12 @@ function Groups({ t }: { t: Tournament }) {
         admin && (
           <div className="inline wrap">
             {canSeeGrade(db) && (
-              <Segmented
-                value={mode}
-                onChange={setMode}
-                options={[
-                  { value: 'balanced', label: '균형 편성' },
-                  { value: 'tiered', label: '수준별' },
-                  { value: 'random', label: '무작위' },
-                ]}
-              />
+              <button className="btn small ghost" onClick={tiered} title="최고관리자 전용">
+                수준별 편성
+              </button>
             )}
-            <button className="btn small primary" onClick={auto}>
-              자동 편성
+            <button className="btn small primary" onClick={randomGroups} disabled={busy}>
+              🎲 랜덤 편성
             </button>
           </div>
         )
@@ -441,20 +443,33 @@ function Groups({ t }: { t: Tournament }) {
 }
 
 function Pairs({ t }: { t: Tournament }) {
-  const { db } = useStore();
+  const { db, call, online } = useStore();
   const { updateT } = useCurrent();
   const admin = canRun(db);
   const [sel, setSel] = useState<string | null>(null);
   const paired = new Set(t.fixedPairs.flat());
   const single = t.participantIds.filter((id) => !paired.has(id));
 
-  const auto = () =>
-    updateT((x, d) => {
-      const g = (id: string) => gradeValue(d.members.find((m) => m.id === id)?.grade ?? 'B');
-      if (x.type === 'group' || x.type === 'league_tournament') x.fixedPairs = x.groups.flatMap((gr) => makeFixedPairs(gr.memberIds, g));
-      else x.fixedPairs = makeFixedPairs(x.participantIds, g);
+  const [busy, setBusy] = useState(false);
+  /** 🎲 랜덤 짝짓기 — 서버가 고르게 짝지음 */
+  const auto = async () => {
+    const lists = t.type === 'group' || t.type === 'league_tournament' ? t.groups.map((gr) => gr.memberIds) : [t.participantIds];
+    let pairs: string[][];
+    if (online) {
+      setBusy(true);
+      const r = await call<{ pairs: string[][] }>('/api/balance', { op: 'pairs', lists }, false);
+      setBusy(false);
+      if (!r.ok) return alert(r.data?.error ?? '짝짓지 못했습니다.');
+      pairs = r.data.pairs;
+    } else {
+      const g = (id: string) => gradeValue(db.members.find((m) => m.id === id)?.grade);
+      pairs = lists.flatMap((l) => makeFixedPairs(l, g));
+    }
+    updateT((x) => {
+      x.fixedPairs = pairs;
       x.matches = [];
     });
+  };
 
   const tap = (id: string) => {
     if (!admin) return;
@@ -504,8 +519,8 @@ function Pairs({ t }: { t: Tournament }) {
       sub="선수를 다른 선수 위로 끌어 놓으면 짝이 되거나 자리가 바뀝니다(휴대폰은 길게 누른 뒤). 눌러서 두 명을 차례로 골라도 됩니다."
       right={
         admin && (
-          <button className="btn small primary" onClick={auto}>
-            ⚖️ 균형 자동 짝짓기
+          <button className="btn small primary" onClick={auto} disabled={busy}>
+            🎲 랜덤 짝짓기
           </button>
         )
       }

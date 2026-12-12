@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { canEditGrade, canRun, uid, useCurrent, useStore } from '../lib/store';
+import { canEditGrade, canRun, canSeeGrade, uid, useCurrent, useStore } from '../lib/store';
 import type { Grade } from '../lib/types';
 import { Locked, PageTitle, Section, Toggle } from '../components/ui';
 
@@ -68,7 +68,7 @@ export default function Members() {
         if (cur && !cur.participantIds.includes(m.id)) cur.participantIds.push(m.id);
       }
     });
-    setMsg(`추가 ${added}명 · 갱신 ${updated}명${allowGrade ? ' · 등급 반영' : ' · 등급은 권한이 없어 제외'}`);
+    setMsg(`추가 ${added}명 · 갱신 ${updated}명`);
     setBulk('');
   };
 
@@ -91,7 +91,7 @@ export default function Members() {
   return (
     <>
       <PageTitle kicker="회원 관리" title="회원 관리">
-        회원을 등록하고 이번 월례회 참가 여부를 정합니다. 실력 등급은 <a href="#/grades">비공개 등급</a> 메뉴에서만 관리합니다.
+        회원을 등록하고 이번 월례회 참가 여부를 정합니다.{canSeeGrade(db) && <> 실력 등급은 <a href="#/grades">비공개 등급</a> 메뉴에서만 관리합니다.</>}
       </PageTitle>
       <Section title="회원 등록">
         <div className="add-row">
@@ -107,8 +107,8 @@ export default function Members() {
         </div>
       </Section>
       {admin && (
-        <Section title="명단 일괄 입력" sub="표를 그대로 붙여 넣으세요. 한 줄에 ‘이름 연령대 등급’ (번호·머리글은 자동 무시). 같은 이름은 갱신됩니다.">
-          <textarea className="bulk" rows={6} placeholder={'1  홍길동  50  a\n2  김철수  60  B'} value={bulk} onChange={(e) => setBulk(e.target.value)} />
+        <Section title="명단 일괄 입력" sub={canSeeGrade(db) ? '표를 그대로 붙여 넣으세요. 한 줄에 ‘이름 연령대 등급’ (번호·머리글은 자동 무시). 같은 이름은 갱신됩니다.' : '표를 그대로 붙여 넣으세요. 한 줄에 ‘이름 연령대’ (번호·머리글은 자동 무시). 같은 이름은 갱신됩니다.'}>
+          <textarea className="bulk" rows={6} placeholder={canSeeGrade(db) ? '1  홍길동  50  a\n2  김철수  60  B' : '1  홍길동  50\n2  김철수  60'} value={bulk} onChange={(e) => setBulk(e.target.value)} />
           {preview.length > 0 && (
             <div className="bulk-preview">
               <span className="kicker-sm">인식된 회원 {preview.length}명</span>

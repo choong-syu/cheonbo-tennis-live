@@ -33,7 +33,7 @@ export default function Live() {
   const firstOpen = rounds.find((r) => playable.some((m) => m.round === r && m.status !== 'done')) ?? rounds[rounds.length - 1];
   const cur = round && rounds.includes(round) ? round : firstOpen;
   const ms = playable.filter((m) => m.round === cur).sort((a, b) => a.court - b.court);
-  const editable = canRun(db) || ((db.role === 'captain_blue' || db.role === 'captain_white') && t.type === 'chungbaek');
+  const editable = canRun(db); // 점수 입력은 운영진만
 
   return (
     <>

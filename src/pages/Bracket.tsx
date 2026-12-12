@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { canRun, gradeValue, groupLabel, useCurrent, useStore } from '../lib/store';
+import { canRun, isCaptainRole, gradeValue, groupLabel, useCurrent, useStore } from '../lib/store';
 import { autoLineup, blankMatch, generateBracket, generateLeague, makeFixedPairs } from '../lib/schedule';
 import { standings } from '../lib/standings';
 import { Empty, PageTitle, Player, Section, Team } from '../components/ui';
@@ -49,7 +49,8 @@ function ChungBaekRounds({ t }: { t: Tournament }) {
 }
 
 function RoundCard({ t, r, admin, onReveal }: { t: Tournament; r: number; admin: boolean; onReveal: () => void }) {
-  const { db } = useStore();
+  const { db, auth, call } = useStore();
+  const [err, setErr] = useState('');
   const { updateT } = useCurrent();
   const b = t.lineups.find((l) => l.round === r && l.side === 'blue');
   const w = t.lineups.find((l) => l.round === r && l.side === 'white');
@@ -58,7 +59,14 @@ function RoundCard({ t, r, admin, onReveal }: { t: Tournament; r: number; admin:
   const mySide = db.role === 'captain_blue' ? 'blue' : db.role === 'captain_white' ? 'white' : null;
   const [editing, setEditing] = useState<'blue' | 'white' | null>(null);
 
-  const submit = (side: 'blue' | 'white', pairs: string[][]) => {
+  const submit = async (side: 'blue' | 'white', pairs: string[][]) => {
+    if (isCaptainRole(auth.role)) {
+      // 주장 기기: 서버가 내 팀 선수인지 확인 후 비밀 저장, 두 팀 모두 제출되면 공개
+      const res = await call('/api/captain', { action: 'lineup', round: r, pairs });
+      setErr(res.ok ? '' : res.data?.error ?? '제출하지 못했습니다.');
+      if (res.ok) setEditing(null);
+      return;
+    }
     updateT((x) => {
       x.lineups = x.lineups.filter((l) => !(l.round === r && l.side === side));
       x.lineups.push({ round: r, side, pairs, submittedAt: Date.now() });
@@ -110,6 +118,7 @@ function RoundCard({ t, r, admin, onReveal }: { t: Tournament; r: number; admin:
           {status('white', w)}
         </div>
       </div>
+      {err && <div className="warn-box">{err}</div>}
       {editing && (
         <LineupForm
           t={t}
@@ -208,7 +217,8 @@ function LineupForm({ t, side, initial, prev, onSubmit, onCancel }: { t: Tournam
 
 /** 리그 단계 (조별/개인 복식/고정 복식/리그+토너먼트) */
 function League({ t }: { t: Tournament }) {
-  const { db } = useStore();
+  const { db, call, online } = useStore();
+  const [busy, setBusy] = useState(false);
   const { updateT } = useCurrent();
   const admin = canRun(db);
   const [sel, setSel] = useState<{ mid: string; side: 'A' | 'B'; idx: number } | null>(null);
@@ -217,8 +227,21 @@ function League({ t }: { t: Tournament }) {
   const isGroup = t.type === 'group' || t.type === 'league_tournament';
   const needPairs = t.type === 'fixed_doubles' || (isGroup && t.groupFormat === 'fixed');
 
-  const gen = () => {
+  const gen = async () => {
     if (league.some((m) => m.status !== 'scheduled') && !confirm('이미 입력된 결과가 있습니다. 대진을 다시 생성하면 결과가 지워집니다. 계속할까요?')) return;
+    if (online) {
+      // 서버에서 고르게 대진 생성 (기기에는 결과만 전달)
+      setBusy(true);
+      const r = await call<{ matches: Match[]; fixedPairs: string[][] }>('/api/balance', { op: 'league', tournament: { ...t, matches: [] } }, false);
+      setBusy(false);
+      if (!r.ok) return alert(r.data?.error ?? '대진을 만들지 못했습니다.');
+      updateT((x) => {
+        x.matches = r.data.matches;
+        if (!x.fixedPairs.length && r.data.fixedPairs?.length) x.fixedPairs = r.data.fixedPairs;
+        x.status = 'running';
+      });
+      return;
+    }
     updateT((x, d) => {
       const g = (id: string) => gradeValue(d.members.find((m) => m.id === id)?.grade ?? 'B');
       x.matches = generateLeague(x, g);
@@ -293,22 +316,29 @@ function League({ t }: { t: Tournament }) {
     return { min: Math.min(...v), max: Math.max(...v), rep };
   }, [league, t.participantIds]);
 
-  const makeFinals = () => {
-    updateT((x, d) => {
-      const g = (id: string) => gradeValue(d.members.find((m) => m.id === id)?.grade ?? 'B');
-      const lg = x.matches.filter((m) => m.stage === 'league');
-      const unitMode = x.groupFormat === 'fixed' ? 'unit' : 'individual';
-      const lists = x.groups.map((gr) => standings(x, lg.filter((m) => m.groupId === gr.id), unitMode).slice(0, x.advancePerGroup));
-      // 교차 시드: 1위들 먼저, 그 다음 2위들…
-      const qualified: string[][] = [];
-      for (let k = 0; k < x.advancePerGroup; k++) lists.forEach((l) => l[k] && qualified.push(l[k].ids));
-      let units = qualified;
-      if (x.groupFormat === 'rotate' && x.knockoutUnit === 'doubles') {
-        const ids = qualified.flat();
+  const makeFinals = async () => {
+    const lg = t.matches.filter((m) => m.stage === 'league');
+    const unitMode = t.groupFormat === 'fixed' ? 'unit' : 'individual';
+    const lists = t.groups.map((gr) => standings(t, lg.filter((m) => m.groupId === gr.id), unitMode).slice(0, t.advancePerGroup));
+    // 교차 시드: 1위들 먼저, 그 다음 2위들…
+    const qualified: string[][] = [];
+    for (let k = 0; k < t.advancePerGroup; k++) lists.forEach((l) => l[k] && qualified.push(l[k].ids));
+    let units = qualified;
+    if (t.groupFormat === 'rotate' && t.knockoutUnit === 'doubles') {
+      const ids = qualified.flat();
+      if (online) {
+        const r = await call<{ pairs: string[][] }>('/api/balance', { op: 'pairs', lists: [ids] }, false);
+        if (!r.ok) return alert(r.data?.error ?? '본선 짝을 만들지 못했습니다.');
+        units = r.data.pairs;
+      } else {
+        const g = (id: string) => gradeValue(db.members.find((m) => m.id === id)?.grade);
         units = makeFixedPairs(ids, g);
       }
-      const startRound = Math.max(0, ...lg.map((m) => m.round)) + 1;
-      x.matches = [...lg, ...generateBracket(units, x.settings.courts, startRound)];
+    }
+    const startRound = Math.max(0, ...lg.map((m) => m.round)) + 1;
+    const ko = generateBracket(units, t.settings.courts, startRound);
+    updateT((x) => {
+      x.matches = [...x.matches.filter((m) => m.stage === 'league'), ...ko];
     });
   };
 
@@ -323,7 +353,7 @@ function League({ t }: { t: Tournament }) {
         sub={`코트 ${t.settings.courts}개 · 라운드 ${t.settings.rounds}회`}
         right={
           admin && (
-            <button className="btn small primary" onClick={gen} disabled={!ready}>
+            <button className="btn small primary" onClick={gen} disabled={!ready || busy}>
               {league.length ? '🔄 다시 생성' : '⚡ 자동 대진 생성'}
             </button>
           )
@@ -451,12 +481,21 @@ function MatchLine({
 }
 
 function Knockout({ t }: { t: Tournament }) {
-  const { db } = useStore();
+  const { db, call, online } = useStore();
   const { updateT } = useCurrent();
   const admin = canRun(db);
   const units = t.knockoutUnit === 'doubles' ? t.fixedPairs : t.participantIds.map((x) => [x]);
-  const gen = () => {
+  const gen = async () => {
     if (t.matches.some((m) => m.status === 'done' && !m.label?.includes('부전승')) && !confirm('기존 결과가 지워집니다. 다시 생성할까요?')) return;
+    if (online) {
+      const r = await call<{ matches: Match[] }>('/api/balance', { op: 'bracket', units, n: t.settings.courts }, false);
+      if (!r.ok) return alert(r.data?.error ?? '대진을 만들지 못했습니다.');
+      updateT((x) => {
+        x.matches = r.data.matches;
+        x.status = 'running';
+      });
+      return;
+    }
     updateT((x, d) => {
       const g = (id: string) => gradeValue(d.members.find((m) => m.id === id)?.grade ?? 'B');
       const seeded = [...units].sort((a, b) => b.reduce((s, id) => s + g(id), 0) - a.reduce((s, id) => s + g(id), 0) || Math.random() - 0.5);
@@ -467,7 +506,7 @@ function Knockout({ t }: { t: Tournament }) {
   return (
     <Section
       title="토너먼트 대진"
-      sub={`${units.length}${t.knockoutUnit === 'doubles' ? '팀' : '명'} 참가 · 비공개 등급 기준 시드 배정`}
+      sub={`${units.length}${t.knockoutUnit === 'doubles' ? '팀' : '명'} 참가 · 랜덤 시드 배정`}
       right={
         admin && (
           <button className="btn small primary" onClick={gen} disabled={units.length < 2}>

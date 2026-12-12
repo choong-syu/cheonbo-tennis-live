@@ -3,11 +3,8 @@ import type { DB, Role, Settings, Tournament, TournamentType, Grade } from './ty
 
 const KEY = 'cheonbo-tennis-live:v2';
 
-export const uid = () =>
-  (typeof crypto !== 'undefined' && 'randomUUID' in crypto
-    ? crypto.randomUUID()
-    : Math.random().toString(36).slice(2) + Date.now().toString(36)
-  ).slice(0, 12);
+import { uid } from './uid';
+export { uid };
 
 export const DEFAULT_SETTINGS: Settings = {
   start: '08:30',
@@ -37,7 +34,7 @@ export const TYPE_META: Record<TournamentType, { title: string; desc: string; de
   },
   group: {
     title: '조별 리그전',
-    desc: 'A조·B조 등 수준별 리그 운영',
+    desc: 'A조·B조 등 조별 리그 운영',
     detail: '조 편성 · 조별 풀리그/복식 리그 · 조별 순위',
     icon: '🗂️',
   },
@@ -164,7 +161,8 @@ const writeLS = (k: string, v: string | null) => {
   }
 };
 
-export type AuthRole = 'super' | 'officer' | null;
+export type AuthRole = 'super' | 'officer' | 'captain_blue' | 'captain_white' | null;
+export const isCaptainRole = (r: AuthRole | Role) => r === 'captain_blue' || r === 'captain_white';
 export type SyncMode = 'connecting' | 'server' | 'local';
 
 export async function api<T = any>(path: string, opts: RequestInit = {}, token?: string | null): Promise<{ ok: boolean; status: number; data: T }> {
@@ -183,6 +181,8 @@ interface Ctx {
   reset: () => void;
   replace: (db: DB) => void;
   auth: { role: AuthRole; token: string | null };
+  call: <T = any>(path: string, body: unknown, refresh?: boolean) => Promise<{ ok: boolean; status: number; data: T & { error?: string } }>;
+  online: boolean;
   login: (token: string, role: Exclude<AuthRole, null>) => void;
   logout: () => void;
   sync: { mode: SyncMode; saving: boolean; error: string | null; updatedAt: number | null };
@@ -205,7 +205,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const latest = useRef(raw);
   latest.current = raw;
 
-  const effectiveRole: Role = !authRole ? 'member' : viewAs && !(authRole === 'officer' && viewAs === 'super') ? viewAs : authRole;
+  const effectiveRole: Role = !authRole ? 'member' : isCaptainRole(authRole) ? authRole : viewAs && !(authRole === 'officer' && viewAs === 'super') ? viewAs : authRole;
   const db = useMemo(() => ({ ...raw, role: effectiveRole }), [raw, effectiveRole]);
 
   // 로컬 캐시 (등급은 기기에 남기지 않음)
@@ -370,7 +370,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }
       draft.role = 'member';
       if (mode === 'server' || mode === 'connecting') {
-        if (!token) return; // 일반 회원 기기는 읽기 전용
+        if (!token || isCaptainRole(authRole)) return; // 회원·주장 기기는 직접 저장 불가 (주장은 전용 요청 사용)
         pending.current.push(fn);
         show(draft);
         window.clearTimeout(timer.current);
@@ -380,7 +380,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       show(draft);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [effectiveRole, mode, token, push],
+    [effectiveRole, mode, token, push, authRole],
+  );
+
+  /** 서버 전용 요청(주장 지명·대진 제출, 랜덤 배정 계산) */
+  const call = useCallback(
+    async <T = any,>(path: string, body: unknown, refresh = true) => {
+      const r = await api<T & { error?: string }>(path, { method: 'POST', body: JSON.stringify(body) }, token);
+      if (refresh) await pull(true);
+      return r;
+    },
+    [token, pull],
   );
 
   const login = useCallback((tok: string, role: Exclude<AuthRole, null>) => {
@@ -398,7 +408,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const replace = useCallback((nd: DB) => update((d) => void Object.assign(d, structuredClone(nd), { role: d.role })), [update]);
 
   return (
-    <StoreCtx.Provider value={{ db, update, reset, replace, auth: { role: authRole, token }, login, logout, sync: { mode, saving, error, updatedAt } }}>
+    <StoreCtx.Provider value={{ db, update, reset, replace, auth: { role: authRole, token }, call, online: mode === 'server', login, logout, sync: { mode, saving, error, updatedAt } }}>
       {children}
     </StoreCtx.Provider>
   );
