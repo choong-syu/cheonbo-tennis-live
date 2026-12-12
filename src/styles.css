@@ -2432,3 +2432,15 @@ body:has(.modal-back) { overflow: hidden; }
 .tb-handle { font-size: 1.2rem; color: var(--muted); padding: 2px 6px; cursor: grab; }
 .tb-ghost { padding: 8px 14px; border-radius: 10px; background: var(--ball); color: #132905; }
 .team-col.drop-over, .group-col.drop-over { transform: translateY(-2px); }
+
+.draft-turn { flex-wrap: wrap; }
+.turn-random { flex: none; }
+@media (max-width: 560px) { .turn-random { width: 100%; } }
+@media (max-width: 560px) {
+  .brand-text { white-space: nowrap; font-size: 0.95rem; }
+  .brand-text span { display: none; }
+  .topbar-right { flex: 1; justify-content: flex-end; min-width: 0; }
+  .auth-box { min-width: 0; }
+  .auth-box .role-select select { max-width: 118px; text-overflow: ellipsis; }
+  .auth-box .btn { padding: 4px 8px; }
+}

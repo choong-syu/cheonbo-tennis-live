@@ -117,6 +117,44 @@ function ChungBaek({ t }: { t: Tournament }) {
     });
   };
 
+  // 무작위 배정 (등급 사용 안 함 — 임원도 사용 가능)
+  const shuffle = <T,>(a: T[]) => {
+    const r = [...a];
+    for (let i = r.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [r[i], r[j]] = [r[j], r[i]];
+    }
+    return r;
+  };
+  const randomPickNow = () => {
+    if (!draft || draft.done || !pool.length) return;
+    const id = pool[Math.floor(Math.random() * pool.length)];
+    updateT((x) => applyPick(x, id, draft.pick));
+  };
+  const randomAll = () => {
+    if (turn) {
+      if (!confirm(`남은 ${pool.length}명을 드래프트 순서대로 무작위 지명할까요?`)) return;
+      const order = shuffle(pool);
+      updateT((x) => {
+        for (const id of order) applyPick(x, id);
+      });
+      return;
+    }
+    if (assignedCount && !confirm('현재 배정을 지우고 청·백팀을 무작위로 다시 나눌까요? (주장 지정은 유지)')) return;
+    updateT((x) => {
+      const capSet = new Set([x.teams.blue.captainId, x.teams.white.captainId]);
+      const rest = shuffle(x.participantIds.filter((id) => !capSet.has(id)));
+      // 주장 포함 인원이 같아지도록 교대로 배정 (홀수면 한 명 차이)
+      x.teams.blue.memberIds = [];
+      x.teams.white.memberIds = [];
+      const first = Math.random() < 0.5 ? 'blue' : 'white';
+      rest.forEach((id, i) => x.teams[i % 2 === 0 ? first : first === 'blue' ? 'white' : 'blue'].memberIds.push(id));
+      x.draft = { order: [], pick: 0, deadline: null, done: true };
+      x.lineups = [];
+      x.matches = x.matches.filter((m) => m.stage !== 'team');
+    });
+  };
+
   const autoBalance = () =>
     updateT((x, d) => {
       const g = (id: string) => gradeValue(d.members.find((m) => m.id === id)?.grade ?? 'B');
@@ -196,6 +234,9 @@ function ChungBaek({ t }: { t: Tournament }) {
                   ⚖️ 자동 균형 배정
                 </button>
               )}
+              <button className="btn small ghost" onClick={randomAll} disabled={!!turn && !pool.length} title="등급과 무관하게 무작위로 배정">
+                🎲 {turn ? '남은 선수 무작위 배정' : '무작위 배정'}
+              </button>
               <button className="btn small danger" onClick={clearAll} disabled={!assignedCount && !draft}>
                 ↺ 배정 전체 취소
               </button>
@@ -215,6 +256,11 @@ function ChungBaek({ t }: { t: Tournament }) {
             <div className={'countdown' + (remain < 30000 ? ' warn' : '')}>
               {mm}:{ss}
             </div>
+            {canPick(turn) && pool.length > 0 && (
+              <button className="btn small ball turn-random" onClick={randomPickNow}>
+                🎲 이번 차례 무작위 지명
+              </button>
+            )}
           </div>
         ) : draft?.done ? (
           <div className="draft-turn done">✅ 선수 배정이 완료되었습니다. 대진표에서 라운드별 비밀 대진을 제출하세요.</div>
