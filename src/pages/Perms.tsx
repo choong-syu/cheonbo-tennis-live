@@ -6,17 +6,14 @@ import { Locked, PageTitle, Section, Toggle } from '../components/ui';
 const ROWS: [string, string, string][] = [
   ['명칭', 'A·B·C 등급', 'A조·B조 등'],
   ['사용 목적', '균형 있는 팀 편성', '대회 진행'],
-  ['열람 권한', '최고관리자 및 허가된 임원', '일반 회원 포함'],
-  ['변경 권한', '허가된 관리자', '대회 운영진'],
+  ['열람 권한', '최고관리자만', '일반 회원 포함'],
+  ['변경 권한', '최고관리자만', '대회 운영진'],
+  ['임원·주장 열람', '불가', '가능'],
   ['일반 회원 공개', '절대 비공개', '공개 가능'],
-  ['주장 열람', '별도 권한이 없으면 불가', '가능'],
 ];
 
-const PERM_LABEL: Record<keyof Permissions, string> = {
-  officerSeesGrade: '임원 — 내부 등급 열람',
-  officerEditsGrade: '임원 — 내부 등급 변경',
-  captainSeesGrade: '주장 — 내부 등급 열람 (별도 권한)',
-  officerRunsEvent: '임원 — 대회 운영(개설·대진·점수 입력)',
+const PERM_LABEL: Partial<Record<keyof Permissions, string>> = {
+  officerRunsEvent: '임원 — 대회 운영(개설·편성·대진·점수 입력)',
 };
 
 export default function Perms() {
@@ -50,7 +47,7 @@ export default function Perms() {
           </table>
         </div>
       </Section>
-      <Section title="권한 설정" sub={isSuper ? '최고관리자만 변경할 수 있습니다.' : undefined}>
+      <Section title="권한 설정" sub={isSuper ? '최고관리자만 변경할 수 있습니다. 내부 실력 등급은 항상 최고관리자만 열람·변경합니다.' : '내부 실력 등급은 최고관리자만 열람·변경합니다.'}>
         {!isSuper && <Locked title="최고관리자 전용">현재 권한 설정은 읽기 전용입니다.</Locked>}
         <div className="perm-list">
           {(Object.keys(PERM_LABEL) as (keyof Permissions)[]).map((k) => (
@@ -87,7 +84,7 @@ function PinAdmin({ token }: { token: string | null }) {
     setSup('');
   };
   return (
-    <Section title="관리자 PIN" sub="임원 PIN을 알려주면 임원이 로그인해 대회를 운영할 수 있습니다. 임원의 등급 열람·변경 범위는 위 권한 설정을 따릅니다.">
+    <Section title="관리자 PIN" sub="임원 PIN을 알려주면 임원이 로그인해 대회를 운영할 수 있습니다. 임원은 내부 실력 등급을 볼 수 없습니다.">
       <div className="pin-rows">
         <div className="add-row">
           <input type="password" inputMode="numeric" placeholder="새 임원 PIN" value={officer} onChange={(e) => setOfficer(e.target.value.replace(/\D/g, ''))} />

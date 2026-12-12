@@ -8,7 +8,7 @@ export default function Grades() {
     return (
       <>
         <PageTitle kicker="비공개 등급" title="내부 실력 등급" />
-        <Locked title="비공개 정보입니다">내부 실력 등급은 최고관리자와 허가된 임원만 열람할 수 있습니다. 일반 회원에게는 절대 공개되지 않습니다.</Locked>
+        <Locked title="비공개 정보입니다">내부 실력 등급은 최고관리자만 열람할 수 있습니다.</Locked>
       </>
     );
   const edit = canEditGrade(db);
@@ -22,7 +22,7 @@ export default function Grades() {
       </PageTitle>
       <div className="confidential">🔒 CONFIDENTIAL · 화면 공유·캡처에 주의하세요</div>
       {db.members.length === 0 && <p className="note">아직 회원이 없습니다. 회원 관리의 ‘명단 일괄 입력’으로 이름·연령대·등급을 한 번에 넣을 수 있습니다.</p>}
-      <p className="note">🔐 등급은 서버 DB에 별도로 저장되며, 최고관리자와 허가된 임원이 로그인했을 때만 전송됩니다. 일반 회원의 화면·데이터에는 포함되지 않습니다.</p>
+      <p className="note">🔐 등급은 서버 DB에 별도로 저장되며, 최고관리자가 로그인했을 때만 전송됩니다. 임원·주장·일반 회원의 화면과 데이터에는 포함되지 않습니다.</p>
       <Section title="등급 분포">
         <div className="dist">
           {(['A', 'B', 'C'] as Grade[]).map((g) => (

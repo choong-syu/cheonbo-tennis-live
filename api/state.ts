@@ -24,7 +24,7 @@ export async function GET(req: Request) {
     const s = await kv().get<Stored>(K.state);
     if (!s) return json({ rev: 0, data: null, role, grades: null });
     const perms = s.data.perms ?? {};
-    const seeGrades = role === 'super' || (role === 'officer' && perms.officerSeesGrade);
+    const seeGrades = role === 'super';
     const grades = seeGrades ? ((await kv().get<Grades>(K.grades)) ?? {}) : null;
     return json({ rev: s.rev, updatedAt: s.updatedAt, data: role ? s.data : publicView(s.data), role, grades });
   } catch (e) {
@@ -43,7 +43,7 @@ export async function PUT(req: Request) {
     const prevPerms = cur?.data?.perms ?? {};
     // 낙관적 동시성 제어: 다른 기기가 먼저 저장했다면 최신본을 돌려주고 다시 적용하게 함
     if (typeof body.baseRev === 'number' && cur && cur.rev !== body.baseRev) {
-      const seeGrades = role === 'super' || (role === 'officer' && prevPerms.officerSeesGrade);
+      const seeGrades = role === 'super';
       const grades = seeGrades ? ((await kv().get<Grades>(K.grades)) ?? {}) : null;
       return json({ error: 'conflict', rev: cur.rev, updatedAt: cur.updatedAt, data: cur.data, grades }, 409);
     }
@@ -63,11 +63,11 @@ export async function PUT(req: Request) {
     const saved = await kv().cas(K.rev, curRev, next.rev, K.state, next);
     if (!saved) {
       const latest = await kv().get<Stored>(K.state);
-      const seeGrades = role === 'super' || (role === 'officer' && prevPerms.officerSeesGrade);
+      const seeGrades = role === 'super';
       const g = seeGrades ? ((await kv().get<Grades>(K.grades)) ?? {}) : null;
       return json({ error: 'conflict', rev: latest?.rev ?? 0, updatedAt: latest?.updatedAt, data: latest?.data ?? null, grades: g }, 409);
     }
-    const canEditGrades = role === 'super' || (role === 'officer' && prevPerms.officerEditsGrade);
+    const canEditGrades = role === 'super';
     if (body.grades && canEditGrades) {
       const ids = new Set(data.members.map((m: any) => m.id));
       const clean: Grades = {};

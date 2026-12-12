@@ -431,14 +431,12 @@ export function useMemberMap() {
 }
 
 /** 현재 역할로 내부 실력 등급을 볼 수 있는가 */
+/** 내부 실력 등급은 최고관리자만 열람·변경 (다른 역할 화면으로 보기 중에도 숨김) */
 export function canSeeGrade(db: DB) {
-  if (db.role === 'super') return true;
-  if (db.role === 'officer') return db.perms.officerSeesGrade;
-  if (db.role === 'captain_blue' || db.role === 'captain_white') return db.perms.captainSeesGrade;
-  return false;
+  return db.role === 'super';
 }
 export function canEditGrade(db: DB) {
-  return db.role === 'super' || (db.role === 'officer' && db.perms.officerEditsGrade);
+  return db.role === 'super';
 }
 export function canRun(db: DB) {
   return db.role === 'super' || (db.role === 'officer' && db.perms.officerRunsEvent);

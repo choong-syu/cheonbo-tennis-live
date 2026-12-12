@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import TennisCanvas from '../components/TennisCanvas';
-import { ROUTES } from '../lib/routes';
+import { visibleRoutes } from '../lib/routes';
 import { TYPE_META, useCurrent, useStore, ROLE_META } from '../lib/store';
 import { Stat } from '../components/ui';
 import { teamScore } from '../lib/standings';
@@ -86,7 +86,7 @@ export default function Home() {
 
       <section className="section">
         <div className="menu-grid">
-          {ROUTES.map((r, i) => (
+          {visibleRoutes(db.role).map((r, i) => (
             <a key={r.path} href={'#/' + r.path} className={'menu-tile' + (r.admin ? ' admin' : '')} style={{ animationDelay: `${i * 40}ms` }}>
               <span className="menu-icon">{r.icon}</span>
               <b>{r.label}</b>

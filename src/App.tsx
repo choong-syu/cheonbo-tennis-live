@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { TYPE_META, useCurrent, useStore } from './lib/store';
 import { MiniBall } from './components/ui';
 import { AuthControl, SyncBadge } from './components/Auth';
-import { ROUTES } from './lib/routes';
+import { visibleRoutes } from './lib/routes';
 import Home from './pages/Home';
 import Create from './pages/Create';
 import Live from './pages/Live';
@@ -48,9 +48,10 @@ function useHashRoute() {
 
 export default function App() {
   const route = useHashRoute();
-  const { sync } = useStore();
+  const { sync, db } = useStore();
+  const menu = visibleRoutes(db.role);
   const { t } = useCurrent();
-  const page = ROUTES.find((x) => x.path === route);
+  const page = menu.find((x) => x.path === route);
   const [bounceKey, setBounceKey] = useState(0);
   useEffect(() => setBounceKey((k) => k + 1), [route]);
 
@@ -82,7 +83,7 @@ export default function App() {
         <a href="#/" className={!page ? 'on' : ''}>
           🏠 홈
         </a>
-        {ROUTES.map((x) => (
+        {menu.map((x) => (
           <a key={x.path} href={'#/' + x.path} className={page?.path === x.path ? 'on' : ''}>
             {x.icon} {x.label}
           </a>
