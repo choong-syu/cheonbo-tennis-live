@@ -49,7 +49,7 @@ function ChungBaekRounds({ t }: { t: Tournament }) {
 }
 
 function RoundCard({ t, r, admin, onReveal }: { t: Tournament; r: number; admin: boolean; onReveal: () => void }) {
-  const { db, auth, call } = useStore();
+  const { db, auth, call, online } = useStore();
   const [err, setErr] = useState('');
   const { updateT } = useCurrent();
   const b = t.lineups.find((l) => l.round === r && l.side === 'blue');
@@ -60,9 +60,9 @@ function RoundCard({ t, r, admin, onReveal }: { t: Tournament; r: number; admin:
   const [editing, setEditing] = useState<'blue' | 'white' | null>(null);
 
   const submit = async (side: 'blue' | 'white', pairs: string[][]) => {
-    if (isCaptainRole(auth.role)) {
-      // 주장 기기: 서버가 내 팀 선수인지 확인 후 비밀 저장, 두 팀 모두 제출되면 공개
-      const res = await call('/api/captain', { action: 'lineup', round: r, pairs });
+    if (online || isCaptainRole(auth.role)) {
+      // 서버가 팀 선수인지 확인 후 비밀 저장 → 두 팀 모두 제출되면 그때 모두에게 공개
+      const res = await call('/api/captain', { action: 'lineup', round: r, pairs, side });
       setErr(res.ok ? '' : res.data?.error ?? '제출하지 못했습니다.');
       if (res.ok) setEditing(null);
       return;
@@ -152,7 +152,7 @@ function RoundCard({ t, r, admin, onReveal }: { t: Tournament; r: number; admin:
           ))}
         </div>
       ) : (
-        b && w && admin && <button className="btn small primary" onClick={onReveal}>대진 공개</button>
+        b && w && admin && !online && <button className="btn small primary" onClick={onReveal}>대진 공개</button>
       )}
     </div>
   );

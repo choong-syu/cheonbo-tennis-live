@@ -1,4 +1,4 @@
-import { K, fail, isAdmin, json, kv, roleOf, saveState, viewFor, type Stored } from './_lib.js';
+import { K, fail, isAdmin, json, kv, restoreHidden, roleOf, saveState, viewFor, type Stored } from './_lib.js';
 
 type Grades = Record<string, 'A' | 'B' | 'C'>;
 
@@ -37,6 +37,8 @@ export async function PUT(req: Request) {
     // 등급은 상태 데이터에 절대 저장하지 않는다
     for (const m of data.members) delete m.grade;
     delete data.role;
+    // 가려진 비밀 대진 복원
+    restoreHidden(data, cur?.data);
     // 권한 설정은 최고관리자만 변경
     if (role !== 'super' && cur) data.perms = prevPerms;
 

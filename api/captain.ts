@@ -1,12 +1,15 @@
-import { K, fail, json, kv, rid, roleOf, saveState, type Stored } from './_lib.js';
+import { K, fail, isAdmin, json, kv, rid, roleOf, saveState, type Stored } from './_lib.js';
 
 /** 주장 전용 동작: 자기 팀 드래프트 지명, 자기 팀 비밀 대진 제출 */
 export async function POST(req: Request) {
   try {
     const role = await roleOf(req);
-    if (role !== 'captain_blue' && role !== 'captain_white') return json({ error: '주장 로그인이 필요합니다.' }, 401);
-    const side = role === 'captain_blue' ? 'blue' : 'white';
-    const body = (await req.json().catch(() => ({}))) as { action?: string; id?: string; expected?: number; round?: number; pairs?: string[][] };
+    const body = (await req.json().catch(() => ({}))) as { action?: string; id?: string; expected?: number; round?: number; pairs?: string[][]; side?: 'blue' | 'white' };
+    // 주장은 자기 팀만, 운영진은 주장 부재 시 지정한 팀을 대신 처리
+    let side: 'blue' | 'white';
+    if (role === 'captain_blue' || role === 'captain_white') side = role === 'captain_blue' ? 'blue' : 'white';
+    else if (isAdmin(role) && (body.side === 'blue' || body.side === 'white')) side = body.side;
+    else return json({ error: '주장 로그인이 필요합니다.' }, 401);
 
     for (let attempt = 0; attempt < 4; attempt++) {
       const cur = await kv().get<Stored>(K.state);

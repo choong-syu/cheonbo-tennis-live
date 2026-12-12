@@ -2,6 +2,36 @@ import { useEffect, useState } from 'react';
 import { canRun, canSeeGrade, gradeValue, groupLabel, isCaptainRole, useCurrent, useStore } from '../lib/store';
 import { Empty, PageTitle, Player, Section } from '../components/ui';
 import { DropZone, Draggable, type DragItem } from '../lib/dnd';
+import AssignShow from '../components/AssignShow';
+
+/** 애니메이션 체크 상태 (기기별 기억) */
+function useAnimPref() {
+  const [on, setOn] = useState(() => {
+    try {
+      return localStorage.getItem('cbt:anim') !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const set = (v: boolean) => {
+    setOn(v);
+    try {
+      localStorage.setItem('cbt:anim', v ? '1' : '0');
+    } catch {
+      /* ignore */
+    }
+  };
+  return [on, set] as const;
+}
+
+function AnimCheck({ on, set }: { on: boolean; set: (v: boolean) => void }) {
+  return (
+    <label className="anim-check" title="배정 과정을 추첨 애니메이션으로 보여줍니다">
+      <input type="checkbox" checked={on} onChange={(e) => set(e.target.checked)} />
+      애니메이션
+    </label>
+  );
+}
 import { makeFixedPairs } from '../lib/schedule';
 import type { Tournament } from '../lib/types';
 
@@ -99,6 +129,8 @@ function ChungBaek({ t }: { t: Tournament }) {
   const remain = draft?.deadline ? Math.max(0, draft.deadline - now) : 0;
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
+  const [anim, setAnim] = useAnimPref();
+  const [show, setShow] = useState<{ blue: string[]; white: string[] } | null>(null);
 
   const pick = async (id: string) => {
     if (asCaptain) {
@@ -166,14 +198,17 @@ function ChungBaek({ t }: { t: Tournament }) {
       }
     }
     setMsg('');
+    if (anim) setShow({ blue: blue!, white: white! });
+    else applyTeams(blue!, white!);
+  };
+  const applyTeams = (blue: string[], white: string[]) =>
     updateT((x) => {
-      x.teams.blue.memberIds = blue!;
-      x.teams.white.memberIds = white!;
+      x.teams.blue.memberIds = blue;
+      x.teams.white.memberIds = white;
       x.draft = { order: [], pick: 0, deadline: null, done: true };
       x.lineups = [];
       x.matches = x.matches.filter((m) => m.stage !== 'team');
     });
-  };
 
   const hasTeamResults = t.matches.some((m) => m.stage === 'team' && m.status !== 'scheduled');
   const assignedCount = t.teams.blue.memberIds.length + t.teams.white.memberIds.length;
@@ -218,6 +253,19 @@ function ChungBaek({ t }: { t: Tournament }) {
 
   return (
     <>
+      {show && (
+        <AssignShow
+          title={`${t.teams.blue.name} vs ${t.teams.white.name} 랜덤 배정`}
+          teams={[
+            { name: t.teams.blue.name, tone: 'blue', captainId: t.teams.blue.captainId, ids: show.blue },
+            { name: t.teams.white.name, tone: 'white', captainId: t.teams.white.captainId, ids: show.white },
+          ]}
+          onDone={() => {
+            applyTeams(show.blue, show.white);
+            setShow(null);
+          }}
+        />
+      )}
       <Section
         title="드래프트"
         sub={`일반 지명 ${t.settings.draftNormal}분 · 최종 지명 ${t.settings.draftFinal}분`}
@@ -227,9 +275,12 @@ function ChungBaek({ t }: { t: Tournament }) {
               <button className="btn small primary" onClick={startDraft}>
                 {draft ? '드래프트 다시 시작' : '드래프트 시작'}
               </button>
-              <button className="btn small ghost" onClick={randomAssign} disabled={busy}>
-                🎲 랜덤 배정
-              </button>
+              <span className="inline nogap">
+                <button className="btn small ghost" onClick={randomAssign} disabled={busy}>
+                  🎲 랜덤 배정
+                </button>
+                <AnimCheck on={anim} set={setAnim} />
+              </span>
               <button className="btn small danger" onClick={clearAll} disabled={!assignedCount && !draft}>
                 ↺ 배정 전체 취소
               </button>
@@ -318,6 +369,8 @@ function Groups({ t }: { t: Tournament }) {
   const admin = canRun(db);
   const [sel, setSel] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [anim, setAnim] = useAnimPref();
+  const [show, setShow] = useState<string[][] | null>(null);
   const inGroups = new Set(t.groups.flatMap((g) => g.memberIds));
   const loose = t.participantIds.filter((id) => !inGroups.has(id));
 
@@ -334,7 +387,7 @@ function Groups({ t }: { t: Tournament }) {
       setBusy(true);
       const r = await call<{ groups: string[][] }>('/api/balance', { op: 'groups', ids: t.participantIds, n }, false);
       setBusy(false);
-      if (r.ok) applyGroups(r.data.groups);
+      if (r.ok) (anim ? setShow(r.data.groups) : applyGroups(r.data.groups));
       else alert(r.data?.error ?? '편성하지 못했습니다.');
       return;
     }
@@ -342,7 +395,8 @@ function Groups({ t }: { t: Tournament }) {
     const ids = [...t.participantIds].sort(() => Math.random() - 0.5).sort((a, b) => g(b) - g(a));
     const lists: string[][] = Array.from({ length: n }, () => []);
     ids.forEach((id, i) => lists[Math.floor(i / n) % 2 === 0 ? i % n : n - 1 - (i % n)].push(id));
-    applyGroups(lists);
+    if (anim) setShow(lists);
+    else applyGroups(lists);
   };
 
   /** 수준별 편성 (최고관리자 전용) */
@@ -376,6 +430,17 @@ function Groups({ t }: { t: Tournament }) {
   if (!t.groups.length) return <Empty title="조가 아직 없습니다" action={<a className="btn primary" href="#/create">조 개수 설정</a>} />;
 
   return (
+    <>
+    {show && (
+      <AssignShow
+        title="조 랜덤 편성"
+        teams={t.groups.map((g, i) => ({ name: groupLabel(t, i), tone: (['g0', 'g1', 'g2', 'g3'] as const)[i % 4], ids: show[i] ?? [] }))}
+        onDone={() => {
+          applyGroups(show);
+          setShow(null);
+        }}
+      />
+    )}
     <Section
       title="조별 소속 선수"
       sub={sel ? '이동할 조의 “여기로 이동”을 누르세요.' : '선수를 다른 조로 끌어 놓거나(휴대폰은 길게 누른 뒤), 눌러서 선택한 뒤 옮길 수 있습니다.'}
@@ -390,6 +455,7 @@ function Groups({ t }: { t: Tournament }) {
             <button className="btn small primary" onClick={randomGroups} disabled={busy}>
               🎲 랜덤 편성
             </button>
+            <AnimCheck on={anim} set={setAnim} />
           </div>
         )
       }
@@ -439,6 +505,7 @@ function Groups({ t }: { t: Tournament }) {
         대진표 자동 생성 →
       </a>
     </Section>
+    </>
   );
 }
 

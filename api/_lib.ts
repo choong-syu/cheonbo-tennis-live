@@ -150,16 +150,32 @@ export async function saveState(curRev: number, data: Record<string, any>, hadSt
   return (await kv().cas(K.rev, curRev, next.rev, K.state, next)) ? next : null;
 }
 
-/** 역할별로 볼 수 있는 데이터 (주장은 자기 팀 비밀 대진만, 회원은 공개된 대진만) */
+/**
+ * 역할별로 볼 수 있는 데이터
+ * 비밀 대진: 양 팀이 모두 제출해 공개되기 전에는 누구에게도(운영진 포함) 조 구성을 보내지 않음.
+ * 제출 여부만 알 수 있도록 pairs 를 비운 표시만 남긴다. 주장은 자기 팀 대진만 볼 수 있다.
+ */
 export function viewFor(role: Role | null, data: Record<string, any>) {
-  if (isAdmin(role)) return data;
   const d = structuredClone(data);
   const mySide = role === 'captain_blue' ? 'blue' : role === 'captain_white' ? 'white' : null;
   for (const t of d.tournaments ?? []) {
     const revealed = new Set((t.matches ?? []).filter((m: any) => m.stage === 'team').map((m: any) => m.round));
-    t.lineups = (t.lineups ?? []).filter((l: any) => revealed.has(l.round) || (mySide && l.side === mySide));
+    t.lineups = (t.lineups ?? []).map((l: any) => (revealed.has(l.round) || (mySide && l.side === mySide) ? l : { ...l, pairs: [], hidden: true }));
   }
   return d;
+}
+
+/** 운영진 저장 시: 가려서 보냈던 비밀 대진은 서버 값으로 복원 (삭제는 그대로 반영) */
+export function restoreHidden(incoming: Record<string, any>, current: Record<string, any> | undefined) {
+  if (!current) return;
+  for (const t of incoming.tournaments ?? []) {
+    const ct = (current.tournaments ?? []).find((x: any) => x.id === t.id);
+    t.lineups = (t.lineups ?? []).map((l: any) => {
+      if (!l.hidden) return l;
+      const real = ct?.lineups?.find((x: any) => x.round === l.round && x.side === l.side);
+      return real ?? null;
+    }).filter(Boolean);
+  }
 }
 
 export const rid = () => randomBytes(6).toString('hex');

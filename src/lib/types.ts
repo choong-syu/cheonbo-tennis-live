@@ -73,6 +73,7 @@ export interface Lineup {
   side: 'blue' | 'white';
   pairs: string[][]; // 코트별 복식 조
   submittedAt: number;
+  hidden?: boolean; // 서버가 가린 비밀 대진 (제출 여부만 표시)
 }
 
 export interface Draft {
