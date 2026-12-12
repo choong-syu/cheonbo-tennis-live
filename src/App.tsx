@@ -16,6 +16,7 @@ import Perms from './pages/Perms';
 import SettingsPage from './pages/Settings';
 import SavePage from './pages/Save';
 import QR from './pages/QR';
+import Tablet, { enterTablet } from './pages/Tablet';
 
 const PAGES: Record<string, () => ReactNode> = {
   create: () => <Create />,
@@ -30,6 +31,7 @@ const PAGES: Record<string, () => ReactNode> = {
   settings: () => <SettingsPage />,
   save: () => <SavePage />,
   qr: () => <QR />,
+  tablet: () => <Tablet />,
 };
 
 function useHashRoute() {
@@ -55,6 +57,14 @@ export default function App() {
   const [bounceKey, setBounceKey] = useState(0);
   useEffect(() => setBounceKey((k) => k + 1), [route]);
 
+  if (route === 'tablet')
+    return (
+      <>
+        <DraftAutoPick />
+        <Tablet />
+      </>
+    );
+
   return (
     <div className="app">
       <header className="topbar">
@@ -71,6 +81,9 @@ export default function App() {
               {t.name} · {TYPE_META[t.type].title}
             </a>
           )}
+          <button className="btn tiny ghost tablet-btn" onClick={enterTablet} title="경기장 태블릿용 큰 화면">
+            📺<span> 태블릿</span>
+          </button>
           <SyncBadge />
           <AuthControl />
         </div>

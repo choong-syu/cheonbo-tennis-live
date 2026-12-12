@@ -1,18 +1,9 @@
 import { useEffect, useState } from 'react';
 import { canRun, groupLabel, useCurrent, useStore } from '../lib/store';
-import { advance } from '../lib/schedule';
-import { judge, judgeTimeout, teamScore } from '../lib/standings';
+import { teamScore } from '../lib/standings';
+import { useMatchControl } from '../lib/matchControl';
 import { Empty, PageTitle, Team } from '../components/ui';
 import type { Match, Tournament } from '../lib/types';
-
-function useNow() {
-  const [n, setN] = useState(Date.now());
-  useEffect(() => {
-    const i = setInterval(() => setN(Date.now()), 1000);
-    return () => clearInterval(i);
-  }, []);
-  return n;
-}
 
 export default function Live() {
   const { db } = useStore();
@@ -91,73 +82,11 @@ function TeamBoard({ t }: { t: Tournament }) {
 }
 
 function CourtCard({ t, m, editable }: { t: Tournament; m: Match; editable: boolean }) {
-  const { updateT } = useCurrent();
-  const now = useNow();
   const s = t.settings;
-  const limit = s.matchLimit * 60000;
-  const elapsed = m.startedAt ? now - m.startedAt : 0;
-  const remain = Math.max(0, limit - elapsed);
-  const over = m.status === 'live' && remain === 0;
-  const knockout = m.stage === 'knockout';
-  const tiedForKO = knockout && m.status === 'live' && m.scoreA === s.drawAt && m.scoreB === s.drawAt;
+  const { start, add, timeout, reopen, pickWinner, remain, over, knockout, tiedForKO, elapsed, limit } = useMatchControl(t, m);
   const gi = t.groups.findIndex((g) => g.id === m.groupId);
   const toneA = m.stage === 'team' ? 'blue' : undefined;
   const toneB = m.stage === 'team' ? 'white' : undefined;
-
-  const mut = (fn: (x: Match, all: Match[]) => void) =>
-    updateT((x) => {
-      const mm = x.matches.find((y) => y.id === m.id);
-      if (mm) fn(mm, x.matches);
-    });
-
-  const finish = (x: Match, all: Match[], w: 'A' | 'B' | 'D') => {
-    x.status = 'done';
-    x.winner = w;
-    if (x.stage === 'knockout') advance(all, x);
-    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) navigator.vibrate?.(60);
-  };
-
-  const start = () =>
-    mut((x) => {
-      x.status = 'live';
-      x.scoreA = s.startScore;
-      x.scoreB = s.startScore;
-      x.startedAt = Date.now();
-      x.winner = undefined;
-    });
-
-  const add = (side: 'A' | 'B', d: number) =>
-    mut((x, all) => {
-      if (x.status !== 'live') return;
-      if (side === 'A') x.scoreA = Math.max(0, Math.min(s.winGames, x.scoreA + d));
-      else x.scoreB = Math.max(0, Math.min(s.winGames, x.scoreB + d));
-      const r = judge(x.scoreA, x.scoreB, s);
-      if (r && !(r === 'D' && x.stage === 'knockout')) finish(x, all, r);
-    });
-
-  const timeout = () =>
-    mut((x, all) => {
-      const r = judgeTimeout(x.scoreA, x.scoreB);
-      if (r === 'D' && x.stage === 'knockout') return;
-      finish(x, all, r);
-    });
-
-  const reopen = () =>
-    mut((x, all) => {
-      if (x.stage === 'knockout' && x.nextId) {
-        const nx = all.find((y) => y.id === x.nextId);
-        if (nx && nx.status !== 'scheduled') {
-          alert('다음 라운드 경기가 이미 시작되어 수정할 수 없습니다.');
-          return;
-        }
-        if (nx) {
-          if (x.nextSlot === 'A') nx.teamA = [];
-          else nx.teamB = [];
-        }
-      }
-      x.status = 'live';
-      x.winner = undefined;
-    });
 
   const mm = Math.floor(remain / 60000);
   const ss = String(Math.floor((remain % 60000) / 1000)).padStart(2, '0');
@@ -195,10 +124,10 @@ function CourtCard({ t, m, editable }: { t: Tournament; m: Match; editable: bool
           {m.status === 'live' && (tiedForKO || (over && knockout && m.scoreA === m.scoreB)) && (
             <div className="tiebreak">
               <span>토너먼트 동점 · 타이브레이크 승자</span>
-              <button className="btn small" onClick={() => mut((x, all) => finish(x, all, 'A'))}>
+              <button className="btn small" onClick={() => pickWinner('A')}>
                 왼쪽 승
               </button>
-              <button className="btn small" onClick={() => mut((x, all) => finish(x, all, 'B'))}>
+              <button className="btn small" onClick={() => pickWinner('B')}>
                 오른쪽 승
               </button>
             </div>

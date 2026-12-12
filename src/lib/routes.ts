@@ -11,6 +11,7 @@ export const ROUTES: { path: string; label: string; icon: string; desc: string; 
   { path: 'settings', label: '운영 설정', icon: '⚙️', desc: '기본값·순위 기준', admin: true },
   { path: 'save', label: '결과 저장', icon: '💾', desc: '내보내기·백업' },
   { path: 'qr', label: '접속 QR', icon: '📱', desc: '회원 접속 코드' },
+  { path: 'tablet', label: '태블릿 모드', icon: '📺', desc: '경기장용 큰 화면' },
 ];
 
 /** 현재 보기 권한에서 보이는 메뉴 */
