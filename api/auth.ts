@@ -37,7 +37,7 @@ export async function POST(req: Request) {
       for (const r of ROLES) {
         if (checkPin(body.pin, a[hashKey(r)] as string | undefined)) {
           // 주장 로그인은 대회 당일 정도면 충분 — 3일
-          return json({ token: sign(a.secret, r, r.startsWith('captain') ? 3 : 30), role: r });
+          return json({ token: sign(a.secret, r, r.startsWith('captain') ? 3 : 30, r.startsWith('captain') ? (a.captainVersion ?? 0) : 0), role: r });
         }
       }
       await slow();

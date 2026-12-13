@@ -2789,3 +2789,8 @@ body.tablet-mode { overflow: hidden; }
 .tb-roster-names { grid-template-columns: repeat(auto-fill, minmax(calc(112px * var(--ts)), 1fr)); gap: 6px; }
 .tb-roster-names span { font-size: 1.3em; padding: 6px 10px; }
 .tb-roster-head { margin-bottom: 8px; }
+
+.swap-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 18px; padding: 12px 14px; border-radius: 14px; background: rgba(0,0,0,.2); border: 1px solid var(--line); }
+.swap-bar .rename { display: inline-flex; gap: 6px; margin-left: auto; }
+.swap-bar .rename input { width: 110px; min-height: 36px; padding: 6px 10px; font-weight: 700; }
+.tb-swap { margin-top: 2px; min-height: calc(40px * var(--ts)); padding: 0 16px; border-radius: 12px; border: 1.5px solid rgba(255,255,255,.25); background: rgba(255,255,255,.07); font-size: .9em; font-weight: 800; }

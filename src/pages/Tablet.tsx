@@ -3,6 +3,7 @@ import { canRun, groupLabel, TYPE_META, useCurrent, useMemberMap, useStore } fro
 import { teamScore } from '../lib/standings';
 import { useMatchControl, useNow } from '../lib/matchControl';
 import Standings from './Standings';
+import { useSwapTeams } from '../lib/swap';
 import type { Match, Tournament } from '../lib/types';
 
 /** 글씨 크기 (기기별 기억) */
@@ -208,6 +209,8 @@ export default function Tablet() {
 }
 
 function TeamScore({ t }: { t: Tournament }) {
+  const { db } = useStore();
+  const { swap, busy } = useSwapTeams();
   const s = teamScore(t);
   const total = s.blue + s.white;
   const sum = total || 1;
@@ -229,6 +232,11 @@ function TeamScore({ t }: { t: Tournament }) {
         <small>
           {s.bw}승 · 무 {s.dr} · {s.ww}승
         </small>
+        {canRun(db) && (
+          <button className="tb-swap" onClick={swap} disabled={busy}>
+            ⇄ 청·백 바꾸기
+          </button>
+        )}
       </div>
       <div className={'tb-team-side white' + (s.white > s.blue ? ' lead' : '')}>
         <b key={'w' + s.white} className="bump">

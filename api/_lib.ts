@@ -75,6 +75,7 @@ export interface Auth {
   officerHash?: string;
   captain_blueHash?: string;
   captain_whiteHash?: string;
+  captainVersion?: number; // 바뀌면 기존 주장 로그인 무효
 }
 export const hashKey = (r: Role) => (r === 'super' ? 'superHash' : r === 'officer' ? 'officerHash' : `${r}Hash`) as keyof Auth;
 
@@ -101,8 +102,8 @@ export function checkPin(pin: string, stored?: string) {
 }
 
 const DAY = 86400000;
-export function sign(secret: string, role: Role, days = 30) {
-  const body = Buffer.from(JSON.stringify({ role, exp: Date.now() + days * DAY })).toString('base64url');
+export function sign(secret: string, role: Role, days = 30, cv = 0) {
+  const body = Buffer.from(JSON.stringify({ role, exp: Date.now() + days * DAY, cv })).toString('base64url');
   const sig = createHmac('sha256', secret).update(body).digest('base64url');
   return `${body}.${sig}`;
 }
@@ -112,12 +113,14 @@ export async function roleOf(req: Request): Promise<Role | null> {
   const tok = h.startsWith('Bearer ') ? h.slice(7) : '';
   if (!tok.includes('.')) return null;
   const [body, sig] = tok.split('.');
-  const { secret } = await getAuth();
+  const a = await getAuth();
+  const { secret } = a;
   const good = createHmac('sha256', secret).update(body).digest('base64url');
   if (good.length !== sig.length || !timingSafeEqual(Buffer.from(good), Buffer.from(sig))) return null;
   try {
     const p = JSON.parse(Buffer.from(body, 'base64url').toString());
     if (p.exp < Date.now()) return null;
+    if ((p.role === 'captain_blue' || p.role === 'captain_white') && (p.cv ?? 0) !== (a.captainVersion ?? 0)) return null;
     return ROLES.includes(p.role) ? p.role : null;
   } catch {
     return null;

@@ -3,6 +3,7 @@ import { canRun, canSeeGrade, gradeValue, groupLabel, isCaptainRole, useCurrent,
 import { Empty, PageTitle, Player, Section } from '../components/ui';
 import { DropZone, Draggable, type DragItem } from '../lib/dnd';
 import AssignShow from '../components/AssignShow';
+import { useSwapTeams } from '../lib/swap';
 
 /** 애니메이션 체크 상태 (기기별 기억) */
 function useAnimPref() {
@@ -131,6 +132,7 @@ function ChungBaek({ t }: { t: Tournament }) {
   const [msg, setMsg] = useState('');
   const [anim, setAnim] = useAnimPref();
   const [show, setShow] = useState<{ blue: string[]; white: string[] } | null>(null);
+  const { swap, busy: swapping } = useSwapTeams();
 
   const pick = async (id: string) => {
     if (asCaptain) {
@@ -335,6 +337,18 @@ function ChungBaek({ t }: { t: Tournament }) {
         </DropZone>
       </Section>
 
+      {admin && (
+        <div className="swap-bar">
+          <button className="btn small primary" onClick={swap} disabled={swapping}>
+            ⇄ {t.teams.blue.name} · {t.teams.white.name} 바꾸기
+          </button>
+          <span className="muted small">선수 구성은 그대로 두고 청/백 표시만 맞바꿉니다 (점수·대진·주장 PIN 포함).</span>
+          <span className="rename">
+            <input aria-label="청팀 이름" value={t.teams.blue.name} onChange={(e) => updateT((x) => void (x.teams.blue.name = e.target.value))} />
+            <input aria-label="백팀 이름" value={t.teams.white.name} onChange={(e) => updateT((x) => void (x.teams.white.name = e.target.value))} />
+          </span>
+        </div>
+      )}
       <div className="vs-board">
         {(['blue', 'white'] as const).map((side) => (
           <DropZone key={side} id={'cb-' + side} className={'team-col drop-area ' + side + (turn === side ? ' turn' : '')} accept={(it) => canDropCB(it, side)} onDrop={(it) => dropCB(it, side)}>
