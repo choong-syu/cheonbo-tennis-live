@@ -58,6 +58,20 @@ function RoundCard({ t, r, admin, onReveal }: { t: Tournament; r: number; admin:
   const revealed = matches.length > 0;
   const mySide = db.role === 'captain_blue' ? 'blue' : db.role === 'captain_white' ? 'white' : null;
   const [editing, setEditing] = useState<'blue' | 'white' | null>(null);
+  const played = matches.filter((m) => m.status !== 'scheduled').length;
+
+  /** 라운드 리셋: 이 라운드의 제출 대진과 경기(결과 포함)를 지우고 다시 제출받음 */
+  const resetRound = () => {
+    const msg = played
+      ? `R${r}을(를) 리셋할까요?\n이 라운드에서 진행·입력된 ${played}경기의 점수와 결과도 함께 지워지고, 양 팀이 대진을 다시 제출해야 합니다.`
+      : `R${r}을(를) 리셋할까요?\n제출된 대진이 지워지고 양 팀이 다시 제출해야 합니다.`;
+    if (!confirm(msg)) return;
+    setEditing(null);
+    updateT((x) => {
+      x.lineups = x.lineups.filter((l) => l.round !== r);
+      x.matches = x.matches.filter((m) => !(m.stage === 'team' && m.round === r));
+    });
+  };
 
   const submit = async (side: 'blue' | 'white', pairs: string[][]) => {
     if (online || isCaptainRole(auth.role)) {
@@ -117,6 +131,11 @@ function RoundCard({ t, r, admin, onReveal }: { t: Tournament; r: number; admin:
           <span className="vs">VS</span>
           {status('white', w)}
         </div>
+        {admin && (b || w || revealed) && (
+          <button className="btn tiny danger" onClick={resetRound} title="이 라운드의 대진과 결과를 지우고 다시 제출받기">
+            ↺ 라운드 리셋
+          </button>
+        )}
       </div>
       {err && <div className="warn-box">{err}</div>}
       {editing && (
